@@ -3,7 +3,7 @@
  * within --max-inlined-bytecode-size (460 on node 22 / 24 / 26), so executeEffect (462 on the frozen build on node 26, L-1 crossed the cap) stays inlinable.
  *
  * Oracle: .handoff/audf/PLAN-AUDF-G1.md ASSERTIONS A1 + the TASK 0 (d) / (e) census (the BUDGET list = every Signal.js function in an `Inlining X into Y`
- * line of the default driver on node 26, plus executeEffect), written independently of the fix. Tooling: ../bench/bytecode-budget.sh (test/106 pins it).
+ * line of the default driver on node 26, plus executeEffect), written independently of the fix. Tooling: @zakkster/lite-utils 1.4.3 bytecode-budget.sh in node_modules (test/138 pins it).
  * Engine under test: ../Signal.js, or the absolute path in env AUDF_SIGNAL (the mutant battery). The RED reference is ALWAYS test/fixtures/Signal-5af14f0b.js
  * (frozen build 66e2f27 / 5af14f0b); the identity row fails the file unless its sha256/8 is 5af14f0b.
  *
@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SCRIPT = fileURLToPath(new URL("../bench/bytecode-budget.sh", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../node_modules/@zakkster/lite-utils/bytecode-budget.sh", import.meta.url));
 const DRIVER = fileURLToPath(new URL("./fixtures/bytecode-budget/hot-driver.mjs", import.meta.url));
 const ENGINE_PATH = process.env.AUDF_SIGNAL || fileURLToPath(new URL("../Signal.js", import.meta.url));
 const FIXTURE_PATH = fileURLToPath(new URL("./fixtures/Signal-5af14f0b.js", import.meta.url));
@@ -104,6 +104,9 @@ after(() => { for (const s of [LIVE, FIX]) if (s) rmSync(s.dir, { recursive: tru
 describe("fixture identity", () => {
     it("the vendored RED reference is 5af14f0b", () => {
         assert.equal(createHash("sha256").update(readFileSync(FIXTURE_PATH)).digest("hex").slice(0, 8), "5af14f0b");
+    });
+    it("the tooling is the @zakkster/lite-utils 1.4.3 bytecode-budget.sh: deeee04c", () => {
+        assert.equal(createHash("sha256").update(readFileSync(SCRIPT)).digest("hex").slice(0, 8), "deeee04c");
     });
 });
 

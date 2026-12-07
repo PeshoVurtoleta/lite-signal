@@ -4,6 +4,38 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed -- dev tooling: @zakkster/lite-utils 1.4.3 as an exact devDependency (LU-ADOPT; dev-only, not shipped)
+
+- **The dependency.** `package.json` `devDependencies` has `"@zakkster/lite-utils": "1.4.3"` (exact, no range); there is
+  no `dependencies` block. Maintainer ruling 2026-11-28 "devDependency + pin" (re-confirms D-LU-2).
+- **Vendored scripts removed.** `bench/bytecode-budget.sh` and `bench/inlining-budget-diff.sh` are gone. The npm
+  scripts keep their names: `bytecode-budget` = `bash node_modules/@zakkster/lite-utils/bytecode-budget.sh`,
+  `inline-budget-diff` = `bash node_modules/@zakkster/lite-utils/inlining-budget-diff.sh`.
+- **New `test/138-lite-utils-pin.test.mjs`** (12 rows, none with a skip option): the full sha256 + byte length of both
+  installed scripts (sha256/8 `deeee04c`, 123574 B; `085e4f6b`, 145610 B), the exact devDependency literal with no
+  runtime / peer / optional entry, the installed package version, the `package-lock.json` entry (version, resolved
+  URL, integrity, `dev: true`) and the two npm script literals. Every pin row has a must-fail twin on the same
+  predicate.
+- **Tests 94 / 106 / 118.** `test/118` runs the installed `bytecode-budget.sh` and gains one identity row (sha256/8
+  of the file it runs): 32 rows. `test/94` is 3 rows (identity, the script's own 113-check `--self-test` through one
+  judge, a canned-result must-fail row for that judge). `test/106` is 7 rows (identity, the 69-check `--self-test`,
+  the judge must-fail row, and the four real report / gate rows, unchanged). The source-anchored script mutants (12
+  in test/94; 8 self-test + 2 real-gate in test/106), their two unmodified-copy baseline rows, test/106's runAsync
+  cap row and its old sha pin are removed. At its 1.4.3 commit 2592dfd lite-utils' own suite carries 19 of the 20
+  self-test mutant names as live must-fail rows and documents the 20th (`no-exit-trap`) as retired, naming its
+  `test/final-trap.test.mjs` as the gate of that trap; test/138 holds the pin. The two real-gate mutant rows of
+  test/106 have no upstream twin: two of the four kept real rows pin the same boundaries directly on the pinned
+  bytes (WITHIN at the measured length and OVER one below it; NO-VERDICT on a node-version mismatch).
+- **Parity before the swap** (one run, 2026-12-07, node v26.8.2, macOS arm64, untimed): with the old scripts vs the
+  exact 1.4.3 files, test/118 (31 / 31) and test/128 (26 / 26) gave identical row lists; 18 direct report / gate
+  runs gave the same exit codes, verdicts and bytecode lengths, the only output difference being two header lines
+  (the stripped-env list and the added `--no-flush-bytecode` V8 flag). Not run locally on node 22 / 24 or Linux.
+- **Node floor.** `@zakkster/lite-utils` 1.4.3 declares `engines.node >= 22`; lite-signal's own `engines` (`>= 18`) is
+  unchanged. Node 22 is therefore the declared floor of the two npm scripts and of the rows of tests 94 / 106 / 118
+  that run these scripts (a declared floor: nothing in this change was run on node 18 / 20).
+
 ## [1.6.0] -- 2026-11-25
 
 One engine simplification (LEDGER #30, "observer-fold") plus dev-only work: the gate gaps
