@@ -10,6 +10,15 @@
  *    new_space-only read of the old plant (Symbol() is old-space by type) has max <= 0; the clean body PASSES.
  * The plant and HEAD-read rows fail on the pre-fix new_space-only window; the rest pin the new helper
  * (regression pins: the helper did not exist before this unit).
+ *
+ * T107 (class-18 law, LEDGER "A heap-delta GC row's child runs --single-threaded"): ci run 45543722975 (ubuntu, node
+ * 24) failed "clean reset: gate failed" with a clean max of 5616 B over 40 untainted windows (min 0, median 0, minor
+ * 0, major 0). Measured locally with --expose-gc only, under host contention: old_space alone grows a few KB inside
+ * the body bracket while no code / trusted space moves, so the taint rule cannot exclude that window. Reading, not
+ * checked against V8 source: a background compile job's buffer. Not seen in this unit's --single-threaded runs. The
+ * plants child runs --single-threaded and refuses to measure without it (exit 3, no JSON; refusal tooth row). The
+ * plants row speaks for a --single-threaded child only and pins no taint count or byte median per node version. The
+ * reduction child reads scripted bytes (not a heap-delta row): --expose-gc only.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,8 +36,8 @@ const { spaceLayout, snapSpaces, windowGate, TAINT_CAP } = await import(pathToFi
 
 const SPAWN = { encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL' };
 
-function runChild(src, label) {
-    const r = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', src], SPAWN);
+function runChild(src, label, flags = ['--expose-gc']) {
+    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', src], SPAWN);
     assert.equal(r.signal, null, `${label}: killed by ${r.signal} (stderr ${r.stderr})`);
     assert.equal(r.status, 0, `${label}: exit ${r.status} (stderr ${r.stderr})`);
     const lines = r.stdout.trim().split('\n');
@@ -196,9 +205,15 @@ test('measureWindows reduction on scripted statistics', () => {
 });
 
 /* -- child rows: plants on a real registry ---------------------------------------------------------------- */
+// T107 / class-18 law: the plants child is a heap-delta GC row -> --single-threaded (it exits 3 without it).
+const PLANT_FLAGS = ['--expose-gc', '--single-threaded'];
 
 const PLANT_SRC = `
 import v8 from 'node:v8';
+const ST = process.execArgv.filter((a) => /^--?(no[-_]?)?single[-_]threaded/.test(a));
+if (ST.length !== 1 || ST[0] !== '--single-threaded') {
+    console.error('plants child: heap-delta rows need --single-threaded (once, not negated)'); process.exit(3);
+}
 const { measureWindows, windowGate, TAINT_CAP } = await import(${JSON.stringify(pathToFileURL(HELPER).href)});
 const { createRegistry } = await import(${JSON.stringify(pathToFileURL(SIGNAL).href)});
 const N_S = 64, N_C = 64, N_E = 128, NODES = 256, WARMUP = 20, CYCLES = 40;
@@ -252,7 +267,7 @@ console.log(JSON.stringify(out, (k, v) => (typeof v === 'number' && v !== v) ? '
 
 test('plants: new / tenure / old are seen (median >= 4096 B), gate FAILS; clean reset PASSES; '
     + 'HEAD read of the old plant is blind', () => {
-    const o = runChild(PLANT_SRC, 'plants');
+    const o = runChild(PLANT_SRC, 'plants', PLANT_FLAGS);
     for (const k of ['new', 'tenure', 'old']) {
         assert.ok(o[k].w.median >= 4096, `${k}: clean median ${o[k].w.median} < 4096`);
         assert.equal(o[k].gate, false, `${k}: gate passed an allocating body`);
@@ -264,6 +279,21 @@ test('plants: new / tenure / old are seen (median >= 4096 B), gate FAILS; clean 
     assert.equal(o.clean.w.major, 0);
     // the old code (new_space only) cannot see a Symbol() per node: Symbols are old-space by type
     assert.ok(o.headOld.median <= 0, `HEAD read of the old plant saw median ${o.headOld.median} B`);
+});
+
+test('refusal tooth (T107): the plants child refuses to measure without --single-threaded (exit 3, no JSON)', () => {
+    for (const flags of [['--expose-gc'], ['--expose-gc', '--single-threaded', '--no-single-threaded'],
+        ['--expose-gc', '--no-single-threaded'], ['--expose-gc', '--single-threaded', '--no_single_threaded'],
+        ['--expose-gc', '--single-threaded', '--nosingle-threaded'],
+        ['--expose-gc', '--single-threaded', '-no-single-threaded']]) {
+        const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', PLANT_SRC], SPAWN);
+        assert.equal(r.error, undefined);
+        assert.equal(r.signal, null);
+        assert.equal(r.status, 3,
+            `refusal [${flags.join(' ')}]: exit ${r.status} (stdout ${String(r.stdout).slice(0, 200)})`);
+        assert.ok(String(r.stderr).includes('need --single-threaded'), String(r.stderr).slice(-300));
+        assert.equal(String(r.stdout).trim(), '', 'a JSON line was printed');
+    }
 });
 
 /* -- wiring: reset-torture goes through the helper ------------------------------------------------------- */
