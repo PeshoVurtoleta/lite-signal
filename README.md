@@ -1170,7 +1170,7 @@ npm run harness:creation    # per-framework createComputations matrix
 npm run harness:all         # field + dispose + churn, in sequence
 ```
 
-`owner-hazard-repro.mjs` is the reproducer cited in the `getOwner` / `runWithOwner` notes: it prints `VERDICT: SAFE` on the shipping engine and `VERDICT: CORRUPTED` on a raw-pointer sketch. The `dispose` and `creation` probes compare against `alien-signals`, which is **not** a declared dependency -- without it, `dispose` runs the two lite columns only, and `creation` needs it plus `LITE_V120_PATH` to light the extra columns (`npm i -D alien-signals` unlocks them). Settled one-off probes -- the 1.2.0 -> 1.2.1 construction-shape regression hunt -- are parked in `harness/attic/`, kept for provenance and wired into nothing.
+`owner-hazard-repro.mjs` is the reproducer cited in the `getOwner` / `runWithOwner` notes: it prints `VERDICT: SAFE` on the shipping engine and `VERDICT: CORRUPTED` on a raw-pointer sketch. The `dispose` and `creation` probes compare against `alien-signals`, an exact-pinned devDependency (`3.2.1`). Through `harness/run.mjs`, `dispose` runs the two lite columns only (it sets `FW=lite-callable,lite-box`), and `creation` resolves `alien-signals` through `bench/package.json` (or `ALIEN_PATH`) and renders `n/a` for its columns when it cannot. Settled one-off probes -- the 1.2.0 -> 1.2.1 construction-shape regression hunt -- are parked in `harness/attic/`, kept for provenance and wired into nothing.
 
 ### `test/ProfilerTests/` -- version-portable hardening suite
 

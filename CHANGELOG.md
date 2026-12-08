@@ -6,6 +6,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed -- dev tooling: four reference engines as exact devDependencies (adapters PREP; dev-only, not shipped)
+
+- **The dependencies.** `package.json` `devDependencies` gains `"alien-signals": "3.2.1"`, `"reflex-quant": "1.4.0"`,
+  `"signal-polyfill": "0.2.3"` and `"vue-reactivity-3.6": "npm:@vue/reactivity@3.6.0-rc.18"` (exact, no range; Vue
+  under an alias). Maintainer rulings 2026-12-08 (Q-AI-4, Q-AI-2, Q-AI-5). There is still no `dependencies` block and
+  `files[]` is unchanged.
+- **The lock.** `package-lock.json` gains five entries, all `dev: true`: the four above and `@vue/shared` 3.6.0-rc.18
+  (the one dependency of `@vue/reactivity`). Apart from the root `devDependencies` list, no existing entry changed.
+- **Harness note.** The `harness/` paragraph of `README.md` and the `harness/run.mjs` header now name `alien-signals`
+  as that devDependency, and drop the `LITE_V120_PATH` hint: no code reads that name.
+
 ### Changed -- dev tooling: @zakkster/lite-utils 1.4.3 as an exact devDependency (LU-ADOPT; dev-only, not shipped)
 
 - **The dependency.** `package.json` `devDependencies` has `"@zakkster/lite-utils": "1.4.3"` (exact, no range); there is

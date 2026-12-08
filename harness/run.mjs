@@ -27,11 +27,11 @@
 //
 // NOTES
 //   * Default engine is this repo's ../Signal.js when no path is given.
-//   * `dispose` and `creation` compare against alien-signals. It is NOT a
-//     declared dependency; without it, `dispose` runs the two lite columns
-//     only (FW=lite-callable,lite-box, set here) and `creation` needs it plus
-//     LITE_V120_PATH to light the alien/v120 columns. `npm i -D alien-signals`
-//     unlocks them.
+//   * `dispose` and `creation` compare against alien-signals, an exact-pinned
+//     devDependency (3.2.1). `dispose` runs the two lite columns only
+//     (FW=lite-callable,lite-box, set here); `creation` resolves alien-signals
+//     through bench/package.json (or ALIEN_PATH) and renders n/a for its
+//     columns when it cannot.
 
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
