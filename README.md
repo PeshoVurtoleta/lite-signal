@@ -5,7 +5,7 @@
 [![npm version](https://img.shields.io/npm/v/@zakkster/lite-signal.svg?style=for-the-badge&color=latest)](https://www.npmjs.com/package/@zakkster/lite-signal)
 [![sponsor](https://img.shields.io/badge/sponsor-PeshoVurtoleta-ea4aaa.svg?logo=github)](https://github.com/sponsors/PeshoVurtoleta)
 ![Zero-GC](https://img.shields.io/badge/Zero--GC-Engine-00C853?style=for-the-badge&logo=leaf&logoColor=white)
-[![Benchmark](https://img.shields.io/badge/js--reactivity--benchmark-8th%20of%2029%20%28v1.5.2%29-00C853?style=for-the-badge)](https://github.com/volynetstyle/js-reactivity-benchmark)
+[![Benchmark](https://img.shields.io/badge/js--reactivity--benchmark-8th%20of%2029%20%28v1.6.0%29-00C853?style=for-the-badge)](https://github.com/volynetstyle/js-reactivity-benchmark)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/@zakkster/lite-signal?style=for-the-badge)](https://bundlephobia.com/result?p=@zakkster/lite-signal)
 [![npm downloads](https://img.shields.io/npm/dm/@zakkster/lite-signal?style=for-the-badge&color=blue)](https://www.npmjs.com/package/@zakkster/lite-signal)
 [![npm total downloads](https://img.shields.io/npm/dt/@zakkster/lite-signal?style=for-the-badge&color=blue)](https://www.npmjs.com/package/@zakkster/lite-signal)
@@ -15,33 +15,36 @@
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
-## 8th of 29 on the community reactivity benchmark (lite 1.5.2, upstream table of 2026-11-16)
+## 8th of 29 on the community reactivity benchmark (lite 1.6.0, upstream table of 2026-12-08)
 
-On the upstream-published table of Andrii Volynets' [js-reactivity-benchmark](https://github.com/volynetstyle/js-reactivity-benchmark) (results at sourceCommit f0d456c, rendered 2026-11-16, node v24.15.0 linux/x64, 24 cloud machine shards, 3 machine rounds; 30 participants, 29 ranked), `lite-signal` 1.5.2 (the npm release upstream installs) ranks **8th** with a family-balanced score of **1.91** (range 1.88-1.92 over the 3 machine sets; score = geomean of time / per-test best over 34 shared core scenarios, lower is better). reflex-quant is 1st (1.03), alien-signals 2nd (1.20). It was 4th among 15 libraries at 1.5.0-beta (Andrii's host, 47 tests, plain geomean in ms). What changed: the field grew from 15 to 30 participants; reflex-quant, @vue/reactivity 3.6 RC and anod are new (absent from [`bench/AndriiVolynetsReactiveBench.log`](./bench/AndriiVolynetsReactiveBench.log)) and rank ahead; Preact Signals was behind lite (99.8 vs 79.3 ms) and is now ahead (1.63); the scorer changed (plain ms geomean over 47 tests -> family-balanced relative score over 34 core scenarios, median of 3 machine sets) and so did the hosts.
+On the upstream-published table of Andrii Volynets' [js-reactivity-benchmark](https://github.com/volynetstyle/js-reactivity-benchmark) (results at sourceCommit 1d08229, rendered 2026-12-08, benchmark semantics v5, node v24.15.0 linux/x64, 24 cloud machine shards, 3 machine rounds; 30 participants, 29 ranked), `lite-signal` 1.6.0 ranks **8th** with a family-balanced score of **1.74** (range 1.74-1.78 over the 3 machine sets; score = geomean of time / per-test best over 35 shared core scenarios, lower is better). Upstream marks its range as overlapping 7th place, s-js. reflex-quant is 1st (1.06), reflex 2nd (1.16), alien-signals 3rd (1.21). 1.5.2 was also 8th of 29, at 1.91, in the table of 2026-11-16 (sourceCommit f0d456c); that table used semantics v4, and upstream states that v4 and v5 scores must not be compared, so 1.91 -> 1.74 is not a speedup. At 1.5.0-beta it was 4th among 15 libraries (Andrii's host, 47 tests, plain geomean in ms): the field, the scorer and the hosts have all changed since.
 
 | # | library | score | range (3 machine sets) |
 | ---: | --- | ---: | --- |
-| 1 | reflex-quant | 1.03 | 1.03-1.06 |
-| 2 | alien-signals | 1.20 | 1.18-1.21 |
-| 3 | reflex | 1.25 | 1.24-1.25 |
-| 4 | @reactively | 1.63 | 1.60-1.65 |
-| 5 | Preact Signals | 1.63 | 1.62-1.67 |
-| 6 | @vue/reactivity 3.6 RC | 1.65 | 1.64-1.68 |
-| 7 | anod | 1.83 | 1.82-1.85 |
-| 8 | **lite-signal (1.5.2)** | **1.91** | **1.88-1.92** |
-| 9 | rescript-signals | 1.92 | 1.89-1.92 |
-| 10 | @maverick-js/signals | 2.05 | 2.01-2.05 |
-| 11 | @vue/reactivity 3.5 | 2.28 | 2.19-2.33 |
-| 21 | MobX | 3.97 | 3.82-4.04 |
-| 23 | SolidJS | 10.48 | 10.38-10.66 |
+| 1 | reflex-quant | 1.06 | 1.06-1.06 |
+| 2 | reflex | 1.16 | 1.16-1.17 |
+| 3 | alien-signals | 1.21 | 1.20-1.22 |
+| 4 | @reactively | 1.48 | 1.47-1.48 |
+| 5 | Preact Signals | 1.52 | 1.52-1.52 |
+| 6 | anod | 1.69 | 1.69-1.69 |
+| 7 | s-js | 1.74 | 1.73-1.75 |
+| 8 | **lite-signal (1.6.0)** | **1.74** | **1.74-1.78** |
+| 9 | @vue/reactivity 3.6 RC | 1.79 | 1.76-1.80 |
+| 10 | rescript-signals | 1.82 | 1.81-1.83 |
+| 11 | cellx | 1.89 | 1.86-1.91 |
+| 14 | @vue/reactivity 3.5 | 2.33 | 2.27-2.37 |
+| 21 | SolidJS | 3.73 | 3.72-3.77 |
+| 23 | MobX | 4.37 | 4.33-4.43 |
 
-Upstream's table, sourceCommit f0d456c, node v24.15.0 linux/x64, 24 shards; lite-signal entered as npm 1.5.2. Score = family-balanced geomean of time / per-test best (lower is better). Measured by upstream, not by this repo.
+Upstream's table, sourceCommit 1d08229, node v24.15.0 linux/x64, 24 shards; lite-signal entered as npm 1.6.0. Score = family-balanced geomean of time / per-test best (lower is better). Measured by upstream, not by this repo.
 
-Who is fastest: in that table reflex-quant has 16 decisive wins by upstream's paired-range rule (upstream's published figure) and the lowest median on 27 of 51 tests (21 of the 34 core; this repo's count over upstream's samples); lite-signal has 0 lowest medians and 0 decisive wins.
+Who is fastest: in that table reflex-quant has 12 decisive wins by upstream's paired-range rule (upstream's published figure) and the lowest median on 27 of 51 tests (this repo's count over upstream's log); lite-signal has 0 lowest medians and 0 decisive wins.
 
-**1.6.0.** The two numbers below are the node 26 / node 24 legs of this cycle's local run (Apple M4 Pro, run count 1 per leg, 2026-11-24); formulas and inputs are in [bench/andrii/2026-11-24/README.md](./bench/andrii/2026-11-24/README.md). PROJECTED, cross-host: 1.907 / 1.903 -> 8th, inside 1.5.2's own range 1.88-1.92: no measurable change. The alien-normalised M1 (D-b169-1 Q4a) gives 1.825 / 1.650 (7th / 6th) but misses the known 1.5.2 point by -4.3% / -13.3%; no rank claim rests on it.
+Where lite-signal stands per workload group (upstream's figures, 1.00 = the best library on every test of the group): publication 1.19, push 1.36, baseline 1.38, update 1.59, creation 4.68. These five groups form the score. Creating a graph is its weak side; its other four group scores are between 1.19 and 1.59 (group averages, single tests can be further behind). Outside the score, upstream shows pull 1.27, lifecycle 2.39 and no large_graph figure (1 of 13 rows partial).
 
-Local legs (Andrii's harness at clone 12f169b, 7 adapters, Apple M4 Pro, node v26.8.2 / v24.15.0, run count 1 per leg, geomean of time / alien over 51 rows): 1.6 vs 1.5.2 lazy is 0.983 / 0.979 (flat). Eager 1.6 is SLOWER than eager 1.5.2: 1.034 / 1.076, a regression on this protocol. alien-signals has the lowest time on 44 / 42 of 51 rows. 1.6.0's `registry.reset()` keeps the warmed pool where upstream's adapter destroys and rebuilds per test (bench/README.md calls destroy + rebuild the fair setup); on the same legs reset vs destroy is 0.832 / 0.889 (lazy) and 0.890 / 0.823 (eager). These rows are an adapter choice and are not ranked against upstream's table.
+**1.6.0 against 1.5.2.** Upstream has not measured the two versions in one table, so the only direct comparison is local (below).
+
+Local legs (Andrii's harness at clone 12f169b, semantics v4, 7 adapters, Apple M4 Pro, node v26.8.2 / v24.15.0, run count 1 per leg, 2026-11-24, formulas and inputs in [bench/andrii/2026-11-24/README.md](./bench/andrii/2026-11-24/README.md), geomean of time / alien over 51 rows): 1.6 vs 1.5.2 lazy is 0.983 / 0.979 (flat). Eager 1.6 is SLOWER than eager 1.5.2: 1.034 / 1.076, a regression on this protocol. alien-signals has the lowest time on 44 / 42 of 51 rows. 1.6.0's `registry.reset()` keeps the warmed pool where upstream's adapter destroys and rebuilds per test (bench/README.md calls destroy + rebuild the fair setup); on the same legs reset vs destroy is 0.832 / 0.889 (lazy) and 0.890 / 0.823 (eager). These rows are an adapter choice and are not ranked against upstream's table.
 
 `lite-signal` is an object-pooled engine whose steady-state zero-GC is gated by `npm run test:torture` (lite-leak + lite-gc-profiler) and the `node:test` GC-count tests, not by any timing table. This cycle's local microscope, mirror and sweep results are in [Benchmarks](#benchmarks). (This suite measures reactivity *libraries*, not full UI frameworks like React or Angular.)
 
@@ -1280,7 +1283,7 @@ Current microscope and mirror/sweep numbers, with protocol, band rule and proven
 
 The 1.6.0 mirror and sweep (lite vs alien-signals and reflex-quant across the 47 shapes; protocols, bands and counts in [Benchmarks](#benchmarks)) show lite ahead of alien-signals outside the band on 3 of 47 rows in each protocol and behind it outside the band on 38 (mirror) and 37 (sweep), weakest on the creation, deep and layered-burst families. Every row carries a `#STAMP`. The retracking is verified correct by `retracking.difftest.mjs` -- 20,000 direct + 10,000 batched writes, 0 disagreements against the **published 1.1.5** reference (re-pinned for v1.2).
 
-**The Takeaway:** as of 1.1.4 you no longer have to choose, and the 1.5.0-beta ranking is history (see the top section for upstream's current table, where 1.5.2 is 8th of 29). `lite-signal` keeps the zero-GC, flat-arena profile for 120fps Canvas/WebGL (gated by the deterministic torture and GC-count tests, not by a timing table). On the 1.6.0 microscope it leads alien-signals outside the band on 4 of 6 scenarios (isolated-per-engine, [Benchmarks](#benchmarks)) and trails it on DEEP CHAIN (172.69 ms vs 87.94 ms), where reflex-quant is also ahead (82.58 ms).
+**The Takeaway:** as of 1.1.4 you no longer have to choose, and the 1.5.0-beta ranking is history (see the top section for upstream's current table, where 1.6.0 is 8th of 29). `lite-signal` keeps the zero-GC, flat-arena profile for 120fps Canvas/WebGL (gated by the deterministic torture and GC-count tests, not by a timing table). On the 1.6.0 microscope it leads alien-signals outside the band on 4 of 6 scenarios (isolated-per-engine, [Benchmarks](#benchmarks)) and trails it on DEEP CHAIN (172.69 ms vs 87.94 ms), where reflex-quant is also ahead (82.58 ms).
 
 ### Roadmap
 - **1.1.5** -- additions in service of `lite-devtools` (node identity/traversability on the introspection walkers, for full auto-discovered graph rendering). *Shipped.*

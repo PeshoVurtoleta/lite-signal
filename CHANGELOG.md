@@ -6,6 +6,18 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Docs -- Andrii position: 1.6.0 measured upstream (2026-12-16)
+
+- **Position.** Upstream's table of Andrii Volynets' js-reactivity-benchmark (sourceCommit 1d08229, rendered
+  2026-12-08, semantics v5, node v24.15.0 linux/x64, 24 machine shards, 3 machine rounds, 35 shared core scenarios)
+  puts lite-signal 1.6.0 8th of 29 at 1.74 (range 1.74-1.78, overlapping 7th, s-js 1.74). `README.md` (badge,
+  headline section, the 1.5.0 pointer) and `llms.txt` state it; the 1.6.0 projection they carried is removed.
+- **Not a speedup.** 1.5.2 was 8th of 29 at 1.91 under semantics v4. Upstream states that v4 and v5 scores must not be
+  compared.
+- **Per group.** Publication 1.19, push 1.36, baseline 1.38, update 1.59, creation 4.68 (1.00 = the best library on
+  every test of the group). lite-signal has 0 lowest medians and 0 decisive wins; reflex-quant has 27 of 51 and 12.
+- Tier REPORTED: upstream's measurements, not gates. Docs only.
+
 ### Changed -- dev tooling: four reference engines as exact devDependencies (adapters PREP; dev-only, not shipped)
 
 - **The dependencies.** `package.json` `devDependencies` gains `"alien-signals": "3.2.1"`, `"reflex-quant": "1.4.0"`,
