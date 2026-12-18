@@ -1,10 +1,13 @@
 /**
  * XG (b241 plan, b244 batch B2): the TurboFan + Maglev inlining DECISION multiset of the engine against the frozen build (D-b240-3).
  *
- * Oracle: .handoff/b241/PLAN-XG.md TASKS 3-5 (orchestrator notes ON-1..4 bind). Census: .handoff/b241/xg/CENSUS.txt (b244 TASK 0, node v26.8.2,
- * untimed, 2 runs per build x cell, A/A 0 in 16 / 16): fixture F = fixtures/Signal-29731ff9.js (== git show 2d2785d:Signal.js, the 9b83c52 engine)
- * with its Watch re-export line stripped (F == F-with-Watch.js-beside in 4 / 4 cells). The b240 finding: 1.6.0 lost 4 TurboFan decisions + 1 Maglev
- * decision vs 24ac539 (fixtures/Signal-da5ddb86.js), shipped per D-b240-3; this file stops any FURTHER loss. A lost decision fails; a gain is REPORTED.
+ * Oracle: .handoff/b241/PLAN-XG.md TASKS 3-5 (orchestrator notes ON-1..4 bind). First census: .handoff/b241/xg/CENSUS.txt (b244 TASK 0, node v26.8.2,
+ * untimed, 2 runs per build x cell, A/A 0 in 16 / 16) on fixtures/Signal-29731ff9.js (== git show 2d2785d:Signal.js; other tests still read it).
+ * Re-cut (r1 B-P6, SPEC R-11, 2026-12-18, node v26.8.2, 2 identical XG_PRINT=1 runs): fixture F = fixtures/Signal-1ba7a831.js (== git show
+ * 6caf507:Signal.js, the r1 engine) with its Watch re-export line stripped (the live 1ba7a831 staged with Watch.js beside vs F: lost 0, gained 0,
+ * refusal diffs 0 in 4 / 4 cells). F vs 29731ff9: hot118/turbo +1 `read -> flushEffects [try]`; the other 3 cells' multisets are equal.
+ * The b240 finding: 1.6.0 lost 4 TurboFan decisions + 1 Maglev decision vs 24ac539 (fixtures/Signal-da5ddb86.js), shipped per D-b240-3; r1
+ * returned `read -> flushEffects [try]`, so F is 4 short of 24ac539. This file stops any FURTHER loss. A lost decision fails; a gain is REPORTED.
  *
  * Drivers: hot118 = fixtures/bytecode-budget/hot-driver.mjs (test/118), effect = fixtures/inlining-decisions/effect-driver.mjs (the freq-1.0 audit
  * effect driver b240 used), each staged beside ONE build as ./driver.mjs. Flags: --no-concurrent-recompilation --single-threaded (test/122),
@@ -30,7 +33,7 @@ const PINNED = process.version === PIN_KEY;
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const ENGINE_PATH = process.env.XG_SIGNAL || here("../Signal.js");
 if (process.env.XG_SIGNAL) console.log("# engine under test (XG_SIGNAL): " + ENGINE_PATH);
-const FIXTURE_PATH = here("./fixtures/Signal-29731ff9.js"), HIST_PATH = here("./fixtures/Signal-da5ddb86.js");
+const FIXTURE_PATH = here("./fixtures/Signal-1ba7a831.js"), HIST_PATH = here("./fixtures/Signal-da5ddb86.js");
 const CI_PATH = here("../.github/workflows/ci.yml");
 const DRV = { hot118: here("./fixtures/bytecode-budget/hot-driver.mjs"), effect: here("./fixtures/inlining-decisions/effect-driver.mjs") };
 const CELLS = [["hot118", "turbo"], ["hot118", "maglev"], ["effect", "turbo"], ["effect", "maglev"]];
@@ -40,13 +43,14 @@ const TIER = { turbo: "--trace-turbo-inlining", maglev: "--trace-maglev-inlining
 const SPAWN = { encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", maxBuffer: 1 << 28, env: { ...process.env, NODE_OPTIONS: "", NODE_V8_COVERAGE: undefined } };
 // The pad control: F with executeEffect padded past the 460 B TurboFan inline cap (single-match anchor).
 const PAD = "        let xgPad = 0;\n" + "        xgPad = (xgPad + 1) | 0;\n".repeat(40);
-const ANCHOR = "    function executeEffect(node) {\n        if ((node.flags & FLAG_COMPUTING) !== 0) throwEffectCycle();\n";
-const PAD_LEN = 733, CAP = 460;
-// Maglev already refuses executeEffect (450 >= max-size 100), so the pad changes no Maglev decision at the default cap. At
-// --max-maglev-inlined-bytecode-size=450 F inlines executeEffect and P (733) does not (census: 449 gives 0 losses, 450 gives 4 / 5).
-const MAGLEV_PAD_FLAG = "--max-maglev-inlined-bytecode-size=450";
+const ANCHOR = "    function executeEffect(node) {\n        if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) throwEffectCycle();\n";
+const PAD_LEN = 681, CAP = 460;
+// Maglev already refuses executeEffect (399 >= max-size 100), so the pad changes no Maglev decision at the default cap. The flag value = F's
+// executeEffect length (399): at --max-maglev-inlined-bytecode-size=399 F inlines executeEffect and P (681) does not (B-P6 probe: 398 gives
+// 0 losses in both Maglev cells, 399 gives 4 in hot118 and 7 in effect; 29731ff9's value was 450 = its executeEffect length).
+const MAGLEV_PAD_FLAG = "--max-maglev-inlined-bytecode-size=399";
 
-// Census literals (CENSUS.txt, node v26.8.2): the fixture's positive decisions per cell.
+// Census literals (B-P6 XG_PRINT=1 on F, node v26.8.2, 2 identical runs): the fixture's positive decisions per cell.
 const PIN = {
     "hot118/turbo": {
         "(anon) -> batch [try]": 1, "(anon) -> executeEffect [try]": 1, "(anon) -> flushEffects [try]": 1, "batch -> step": 2,
@@ -54,7 +58,7 @@ const PIN = {
         "fireRecompute -> executeEffect [try]": 1, "fireRecompute -> flushEffects [try]": 1, "fireRecompute -> refreshComputed [try]": 1,
         "flushEffects -> read.set": 1, "markDownstream -> read.set": 1, "onCleanup -> (anon)": 2, "onCleanup -> executeEffect [try]": 2,
         "onCleanup -> flushEffects [try]": 2, "peekComputed -> step": 1, "pullMoved -> executeEffect": 1, "pullMoved -> flushEffects [try]": 1,
-        "read -> (anon)": 3, "read -> executeEffect [try]": 1, "read -> step": 1, "rerunCleanupComputed -> refreshComputed": 1,
+        "read -> (anon)": 3, "read -> executeEffect [try]": 1, "read -> flushEffects [try]": 1, "read -> step": 1, "rerunCleanupComputed -> refreshComputed": 1,
         "rerunCleanupComputed -> runCleanupC": 1, "runCleanup -> refreshComputed [try]": 1, "runCleanup -> rerunCleanupEffect [try]": 1,
         "runCleanup -> runCleanupC [try]": 1, "runCleanupC -> refreshComputed": 1, "runCleanupE -> executeEffect": 1,
         "runCleanupE -> flushEffects [try]": 1, "runOwnCleanup -> refreshComputed [try]": 1, "runOwnCleanup -> rerunCleanupEffect [try]": 1,
@@ -78,10 +82,10 @@ const PIN = {
         "greedy inlining {<SharedFunctionInfo runCleanupE>}: small function, skipping max-depth": 1,
     },
 };
-const PIN_COUNT = { "hot118/turbo": 38, "hot118/maglev": 18, "effect/turbo": 9, "effect/maglev": 5 };
-// b240 (inl-result.txt) re-measured by the census: da5ddb86 (24ac539) -> fixture loses exactly these 5 decisions.
+const PIN_COUNT = { "hot118/turbo": 39, "hot118/maglev": 18, "effect/turbo": 9, "effect/maglev": 5 };
+// b240 (inl-result.txt) re-measured: da5ddb86 (24ac539) -> F loses exactly these 4 of b240's 5 decisions (r1 returned read -> flushEffects [try]).
 const HIST_LOSSES = {
-    "hot118/turbo": ["-1 read -> flushEffects [try]", "-1 rerunCleanupEffect -> executeEffect", "-1 runCleanup -> executeEffect [try]", "-1 runOwnCleanup -> executeEffect [try]"],
+    "hot118/turbo": ["-1 rerunCleanupEffect -> executeEffect", "-1 runCleanup -> executeEffect [try]", "-1 runOwnCleanup -> executeEffect [try]"],
     "hot118/maglev": [],
     "effect/turbo": [],
     "effect/maglev": ["-1 greedy inlining {<SharedFunctionInfo effectTail>}: small function, skipping max-depth"],
@@ -173,8 +177,8 @@ before(() => {
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 describe("fixture identity", () => {
-    it("the vendored frozen build is 29731ff9 (git show 2d2785d:Signal.js); the historical control is da5ddb86 (24ac539)", () => {
-        assert.equal(createHash("sha256").update(readFileSync(FIXTURE_PATH)).digest("hex").slice(0, 12), "29731ff9103a");
+    it("the vendored frozen build is 1ba7a831 (git show 6caf507:Signal.js); the historical control is da5ddb86 (24ac539)", () => {
+        assert.equal(createHash("sha256").update(readFileSync(FIXTURE_PATH)).digest("hex").slice(0, 12), "1ba7a831190a");
         assert.equal(createHash("sha256").update(readFileSync(HIST_PATH)).digest("hex").slice(0, 8), "da5ddb86");
     });
     it("[PIN] CI PIN_NODE equals the pin key " + PIN_KEY, () => {
@@ -220,7 +224,7 @@ describe("XG inlining decisions (D-b240-3, deterministic flags, sequential)", ()
         const n = run("fix", "hot118", "maglev", [MAGLEV_PAD_FLAG]).pos.filter((x) => x === "== Inlining <SharedFunctionInfo runOwnCleanup>").length;
         gate(t, "runOwnCleanup witness", n === 2, n + " line(s)");
     });
-    it("[MUST-FAIL] historical: da5ddb86 (24ac539) -> fixture loses exactly the 5 b240 decisions (4 TurboFan in hot118, greedy effectTail in effect Maglev)", (t) => {
+    it("[MUST-FAIL] historical: da5ddb86 (24ac539) -> fixture loses exactly 4 of the 5 b240 decisions (3 TurboFan in hot118, greedy effectTail in effect Maglev)", (t) => {
         const got = Object.fromEntries(CELLS.map(([dn, tn]) => [dn + "/" + tn, losses(run("hist", dn, tn).pos, run("fix", dn, tn).pos)]));
         gate(t, "historical losses", JSON.stringify(got) === JSON.stringify(HIST_LOSSES), JSON.stringify(got));
     });
