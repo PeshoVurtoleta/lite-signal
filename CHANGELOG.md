@@ -6,6 +6,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed -- engine source form: FLAG_* literals and registry var (r1; no API change)
+
+- **The transform.** `Signal.js` (sha256/8 29ce87f7 -> 1ba7a831; commit 6caf507, c2 445d484 below): the 99 `FLAG_*` code
+  tokens (97 inside `createRegistry`, 2 module-scope `FLAG_HAS_ERROR` uses) are written `<decimal> /* FLAG_X */`; the 12
+  `const FLAG_*` declarations stay as the one table; the 40 top-level `let` bindings of `createRegistry` and
+  `let defaultRegistry` (41 in all) are `var`. 124 changed lines (the 41 `var` lines and the lines that carry the 99
+  tokens); inner `let` and every `const` untouched.
+  `Watch.js` and `Signal.d.ts` unchanged; no API change.
+- **Proof of the transform.** The reverse transform of 1ba7a831 is byte-identical to the 1.6.0 engine (29ce87f7); 4 of 4
+  mutants of that check are killed.
+- **What the `var` form changes (R-8).** A read before initialisation of these 41 bindings yields `undefined` instead of
+  throwing, and a duplicate declaration no longer fails to parse. Run rows: no "before initialization" line in 40 files of
+  the torture, soak smoke and soak teeth lanes on both builds, and none in the full-suite gate logs of both commits; the
+  static scan of the landed file has 0 hits. The landed half of the entry-order row (both entry orders on 1ba7a831) has no
+  log in the hand-backs, so it is not claimed here.
+- **New tests.** `test/139` (flag table: values, census, order digest), `test/140` (the 41 `var` pins), `test/141`
+  (re-anchored text of the eleven anchor files) and the helper `test/fixtures/r1/lex.mjs`: 56 tests in the three files.
+- **Pins re-cut (c1), by name.** `parity.json`, `soak-calibration.json`, `test/45`, `65`, `89`, `100`, `118`, `122`. Commit
+  c2 (445d484) re-cuts `test/128` (26 tests) and adds `test/fixtures/Signal-1ba7a831.js`.
+- **Gates.** Full suite on both commits: 4806 tests, 4790 pass, 0 fail, 16 skipped. `parity`, `torture`, `test:torture`,
+  `soak:smoke`, `soak:teeth` and `soak:teeth:long`: 0 differing verdict lines between 29ce87f7 and 1ba7a831.
+- **Measured side effects (REPORTED): LEDGER #124.**
+
 ### Docs -- Andrii position: 1.6.0 measured upstream (2026-12-16)
 
 - **Position.** Upstream's table of Andrii Volynets' js-reactivity-benchmark (sourceCommit 1d08229, rendered
