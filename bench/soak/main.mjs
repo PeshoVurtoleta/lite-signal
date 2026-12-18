@@ -75,7 +75,7 @@ import {
     readConfig, configExit, formatReplayKey, CYCLES_MAX, WARMUP_CYCLES, FAIL_CAP, DETAIL_MAX, VERDICT, SKETCH_ALPHA, SHAPE_EVERY,
 } from './config.mjs';
 import {
-    GATES, Totals, LaneGates, judgeRun, verdict as runVerdict, oracleFamily, totalsRule,
+    GATES, Totals, LaneGates, judgeRun, verdict as runVerdict, oracleFamily, totalsRule, rssRunFloor,
 } from './gates.mjs';
 import { RssSampler } from './rss.mjs';
 import { classify, digest, REGISTRY_URL, REGISTRY_PROBLEMS } from './divergences.mjs';
@@ -490,9 +490,11 @@ async function main() {
     const summarize = (reason) => {
         if (reason === 'fatal') fatalSeen = true;
         const computed = [], perLane = {};
+        // the rss run floor Q (LEDGER #92, Q-RSS-1 (a)): once, over the lanes that RUN (never the skipped ones; A1)
+        const rssFloorMB = rssRunFloor(run.map((L) => L.gates));
         for (const L of run) {
             if (L.gates.cycles === 0) { perLane[L.name] = { status: VERDICT.INCONCLUSIVE, cycles: 0, notRun: true }; continue; }
-            const c = L.gates.compute({ smoke: cfg.smoke });
+            const c = L.gates.compute({ smoke: cfg.smoke, rssFloorMB });
             computed.push(c);
             perLane[L.name] = {
                 status: c.status, cycles: c.cycles, postWarmup: c.postWarmup, totals: c.totals, failureCounts: c.failureCounts,

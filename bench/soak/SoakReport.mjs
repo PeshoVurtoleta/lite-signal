@@ -137,10 +137,11 @@
  *   - Stale vs tampered: gates-block, registry and tree-parity cannot tell an honest stream recorded under
  *     other code from a forged one; they refuse both and say so.
  *   - The cycle rss sub-object (B-B3): only the post-warm-up rss.p95MB is judged (the rss gate, through
- *     LaneGates). Every cycle's rss (warm-up included, B-B5) is key-checked and field-checked (cycle-field: a
- *     present rss that is not an object; samples and stride counts, stride a power of 2; stride re-derived from
- *     worlds -- the RssSampler takes one push per world, so stride is the smallest power of 2 s with
- *     ceil(worlds / s) <= RSS_BUF - 1 (rss.mjs:94-107; rss.mjs exports RSS_BUF, not the formula) -- and samples
+ *     LaneGates, under the run floor Q = gates.mjs rssRunFloor over every judged lane's LaneGates, computed once after
+ *     all of them are pushed; LEDGER #92, Q-RSS-1 (a)). Every cycle's rss (warm-up included, B-B5) is key-checked and
+ *     field-checked (cycle-field: a present rss that is not an object; samples and stride counts, stride a power of
+ *     2; stride re-derived from worlds -- the RssSampler takes one push per world, so stride is the smallest
+ *     power of 2 s with ceil(worlds / s) <= RSS_BUF - 1 (rss.mjs:94-107; rss.mjs exports RSS_BUF, not the formula) -- and samples
  *     === ceil(worlds / stride); samples 0 -> p95MB and maxMB both null, else both finite >= 0 and p95MB <= maxMB);
  *     an absent rss or rss field is missing-key's. The MB values themselves are not re-derived (no replay).
  *   - The cycle latency sub-object (B-B4a, REPORT-ONLY): keyed by config.mjs LATENCY_METHODS, each entry
@@ -167,7 +168,7 @@ import {
     gatesBlock, writeLineSync, formatReplayKey, KNOWN_KEYS, SCHEMA_VERSION, GEN_VERSION, FAIL_CAP, WARMUP_CYCLES,
     CYCLES_MAX, EXIT_CODE, ENGINES_KNOWN, DEFAULT_OPS, DEFAULT_CYCLES, NEARWRAP_K_MAX, LATENCY_METHODS, SHAPE_EVERY,
 } from './config.mjs';
-import { LaneGates, judgeRun, oracleFamily, GateInputError, REASONS } from './gates.mjs';
+import { LaneGates, judgeRun, oracleFamily, GateInputError, REASONS, rssRunFloor } from './gates.mjs';
 import { classify, digest, REGISTRY_URL, REGISTRY_PROBLEMS } from './divergences.mjs';
 import { CHECK_NAMES, SKIP_NAMES, isLiteFamily } from './exec.mjs';
 import { GEN_RULES } from './gen.mjs';
@@ -615,6 +616,7 @@ function checkSummary(s, cycles, cfg, lanes, fatal, registry) {
     const tot = { worlds: 0, ops: 0, checks: {}, skipTainted: {}, failingWorlds: 0 };
     for (const o of CHECK_NAMES) tot.checks[o] = 0;
     for (const o of SKIP_NAMES) tot.skipTainted[o] = 0;
+    const judged = [];
     for (const L of lanes.run) {
         const g = new LaneGates({ lane: L.name, oracles: L.oracles, required: L.required });
         for (const c of L.recs) g.push(c);   // a GateInputError here is INTEGRITY malformed (report())
@@ -623,8 +625,14 @@ function checkSummary(s, cycles, cfg, lanes, fatal, registry) {
             for (const o of CHECK_NAMES) tot.checks[o] += c.checks[o];
             for (const o of SKIP_NAMES) tot.skipTainted[o] += c.skipTainted[o];
         }
+        judged.push(g);
+    }
+    // the rss run floor Q (LEDGER #92, Q-RSS-1 (a)) needs every judged lane's records first: two loops, as in main
+    const rssFloorMB = rssRunFloor(judged);
+    for (let i = 0; i < judged.length; i++) {
+        const L = lanes.run[i], g = judged[i];
         if (g.cycles === 0) { perLane[L.name] = { status: 'INCONCLUSIVE', cycles: 0, notRun: true }; continue; }
-        const r = g.compute({ smoke: cfg.smoke });
+        const r = g.compute({ smoke: cfg.smoke, rssFloorMB });
         computed.push(r);
         perLane[L.name] = {
             status: r.status, cycles: r.cycles, postWarmup: r.postWarmup, totals: r.totals, failureCounts: r.failureCounts,

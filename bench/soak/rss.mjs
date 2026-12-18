@@ -1,6 +1,7 @@
 /**
- * @zakkster/lite-signal soak -- the RSS sampler (SPEC-S2 group B TASK 1; LP section 7 "rss: p95 late quarter <=
- * band median x 1.75 + 16 MB (bounded decimating buffer)").
+ * @zakkster/lite-signal soak -- the RSS sampler (SPEC-S2 group B TASK 1; LP section 7 rss rule as amended by LEDGER
+ * #92, Q-RSS-1 (a): "p95 late quarter <= max(band median, run floor Q) x 1.75 + 16 MB" (bounded decimating buffer);
+ * Q = the RSS_FLOOR_PCT percentile of every run lane's first GATE_N post-warm-up p95 values, gates.mjs rssRunFloor).
  *
  * PURE MODULE: no I/O, no process state, no clock. main.mjs (B-B3) pushes process.memoryUsage.rss() / 2^20 at
  * every world end; gates.mjs rssRule (B-B3) reads the per-cycle p95 values through p95() / bandMedian().

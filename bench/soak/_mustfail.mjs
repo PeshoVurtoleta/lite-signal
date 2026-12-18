@@ -72,6 +72,8 @@
  *   judgeMain       the main-run judgement of one finished child (problem strings pushed into `problems`)
  *   wrapJudge       the wrap-control stream checks (pure: problem strings of a parsed wrap stream)
  *   unexpectedInconclusive  the unexpected-INCONCLUSIVE problems of an 'explained' main control (pure; judgeMain)
+ *   rssFloorProblems  the run-floor problems of one lane of a burn-in summary (pure; judgeMain, expect.extra.rssFloor)
+ *   rssFloorPatch   the main.mjs soakPatch of L-T-rss-floor (leak true) / L-P-rss-floor (leak false)
  *   runControl      run ONE control: verifies its base pins itself unless the caller passes the problems map
  *                   of a verifyControls() it already ran; removes its scratch dir (and zero-commit copy) on return;
  *                   { invalid: true } when a soakPatch does not apply (the CLI prints INVALID, exit 1)
@@ -86,7 +88,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, sep, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MIN_ACTIVE_CYCLES, DEFAULT_OPS, OPS_MIN, OPS_MAX, SEMI_SPACE_MB, GATE_N, WARMUP_CYCLES, MARK_DEDUPE_NOTE, VERDICT, ENGINES_AVAILABLE } from './config.mjs';
+import { MIN_ACTIVE_CYCLES, DEFAULT_OPS, OPS_MIN, OPS_MAX, SEMI_SPACE_MB, GATE_N, WARMUP_CYCLES, MARK_DEDUPE_NOTE, VERDICT, ENGINES_AVAILABLE, RSS_RATIO, RSS_SLACK_MB } from './config.mjs';
 import { wrapRule, wrapStreamProblems } from './wraprules.mjs';
 import { inconclusiveLine } from './gates.mjs';
 
@@ -289,7 +291,11 @@ const CYC = String(MIN_ACTIVE_CYCLES);   // 11: the active floor (2N + warm-up),
 
 // L-T-rss sizing (B-B3b, burst 82). The rss gate (gates.mjs rssRule / rssWindows): band = median of the first GATE_N
 // post-warm-up rss.p95MB values (cycles 1..5), late = p95 of the last floor(post / 4) = 2 (cycles 9 and 10; the
-// nearest-rank p95 of 2 values is their max), limit = band x RSS_RATIO + RSS_SLACK_MB. A leak that grows g MB per
+// nearest-rank p95 of 2 values is their max), limit = band' x RSS_RATIO + RSS_SLACK_MB with band' = max(band, Q)
+// since LEDGER #92 (Q-RSS-1 (a)): Q = the RSS_FLOOR_PCT (25th) nearest-rank percentile of every run lane's first
+// GATE_N post-warm-up values (gates.mjs rssRunFloor). L-T-rss runs ONE lane (GRAPH), so Q is the 2nd smallest of
+// that lane's 5 early values (index floor((25 x 5 + 99) / 100) - 1 = 1) and Q <= band (the median, the 3rd
+// smallest): band' = band, so the limit and the sizing below are unchanged. A leak that grows g MB per
 // cycle from cycle 0 lifts the band with it (band ~ R0 + 3.95 g, late ~ R0 + 10.95 g): late >= 1.3 x limit needs
 // g >= (1.275 R0 + 20.8) / 1.964 ~ 365 MB per cycle at the measured R0 ~ 545 MB (b82 run: GRAPH rss.p95MB
 // 527-556 over cycles 0-5 at DEFAULT_OPS), ~4.0 GB in all (nominal).
@@ -304,6 +310,60 @@ const CYC = String(MIN_ACTIVE_CYCLES);   // 11: the active floor (2N + warm-up),
 const RSS_WORLDS_CEIL = 240;
 const RSS_LEAK_AFTER = (WARMUP_CYCLES + GATE_N) * RSS_WORLDS_CEIL;   // 1440 registries
 const RSS_LEAK_BYTES = 1572864;   // 1.5 MB per registry past RSS_LEAK_AFTER (measured b82: 1.83 x the limit)
+
+// L-T-rss-floor / L-P-rss-floor sizing (teeth (4) of LEDGER #92, Q-RSS-1 (a); .handoff/rss-fix/PLAN-control.md D1 / D2,
+// A4 ruling: the control engages the run floor with an engineered ballast, not the host's natural trough). Base tree,
+// roster RSS_FLOOR_LANES (CAPACITY runs last), 11 x DEFAULT_OPS. A soakPatch on main.mjs holds an off-heap ballast in
+// every lane-cycle of every lane EXCEPT CAPACITY, from just after `rssSampler.reset();` to just before
+// `const closed = await closeBoundary({`: the four ballasted lanes' 20 early values sit ~ballast above CAPACITY's 5, so
+// Q (the 7th smallest of 25) is a ballasted value and CAPACITY's band' = Q > its band. The ballast is a
+// WebAssembly.Memory of RSS_FLOOR_BALLAST_PAGES x 64 KiB = 256 MiB filled 0x5a through a temporary Uint8Array (V8 page
+// allocator mmap / munmap, not in node arrayBuffers, so residentMB and the heap gate do not see it; no registry or
+// WeakRef reaches it). The leak twin adds RSS_FLOOR_LEAK_BYTES = 96 MiB (Buffer.allocUnsafeSlow, filled) pushed to a
+// global at every lane-cycle start from cycle RSS_FLOOR_LEAK_FROM = WARMUP_CYCLES + GATE_N = 6 (past every band
+// window): 25 pushes, 2400 MiB by CAPACITY's cycle 10 (nominal). Nominal maths (PLAN-control D2): CAPACITY level B,
+// Q ~ B + 256, limit 1.75 Q + 16; B 400: 1164 vs late 2800 (2.4 x); worst mix Q 1279 / B 305: 2254 vs 2705 (1.20 x).
+// MEASURED (.handoff/rss-fix/STOPGATE.md, evidence/t0; HEAD 45f26c4, Signal.js 1ba7a831, the same two edits hand-applied
+// to HEAD's main.mjs, live tree, darwin arm64 Apple M4 Pro, Node v26.8.2, quiet lock, untimed, load1 2.09 -> 1.35,
+// 1 run each, ruled rule scored offline): twin Q 776.250, CAPACITY band 521.547 (Q - band 254.703), late 524.703 vs
+// limit 1374.438, exit 0 / PASS, 0 BREACH, 110 s wall; leak Q 779.438, band 525.781, late 3137.688 vs limit 1380.016
+// (2.274 x), exit 1 with gate=rss lane=CAPACITY (every lane trips rss and heap too: the Buffer leak counts in
+// arrayBuffers, as with L-T-rss), peak rss ~3.3 GB, 111 s wall; trackerSize 0 / weakAlive 0 on 55 / 55 both. Without
+// the ballast (probe0) Q - band was +6.468 only: a natural-roster control would be a coin. ubuntu engagement is proven
+// only at the first nightly teeth:long; if it does not engage there, expect.extra.rssFloor makes the control MISS
+// loudly (rssFloorProblems), never pass silently.
+const RSS_FLOOR_LANES = 'HOOK,LIFECYCLE,OWNER,REGISTRY,CAPACITY';
+const RSS_FLOOR_ENV = Object.freeze({ SOAK_LANES: RSS_FLOOR_LANES, SOAK_CYCLES: String(MIN_ACTIVE_CYCLES), SOAK_OPS: String(DEFAULT_OPS) });
+const RSS_FLOOR_BALLAST_PAGES = 4096;   // x 64 KiB WebAssembly pages = 256 MiB
+const RSS_FLOOR_LEAK_BYTES = 100663296;   // 96 MiB per lane-cycle from cycle RSS_FLOOR_LEAK_FROM (leak twin only)
+const RSS_FLOOR_LEAK_FROM = WARMUP_CYCLES + GATE_N;   // 6: no leak inside any band window (cycles 1..GATE_N)
+// the run floor needs this many lanes (a 25th percentile over 5 x lanes values; validSpec)
+const RSS_FLOOR_MIN_LANES = 5;
+// |limit - (floor x RSS_RATIO + RSS_SLACK_MB)| tolerance: band / floor / limit are r3-rounded (<= 0.0005 each)
+const RSS_FLOOR_TOL = 0.002;
+// soakPatch anchors in bench/soak/main.mjs (each exactly once; buildSoakPatches enforces it; LIST prints the line)
+const S_RSS_RESET = '                rssSampler.reset();\n';
+const S_RSS_CLOSE = '                const closed = await closeBoundary({\n';
+
+/**
+ * The soakPatch of L-T-rss-floor (leak true) / L-P-rss-floor (leak false): two exactly-once edits of main.mjs
+ * (the measured t0 edits, evidence/t0/patch-{leak,twin}.diff, with the MUSTFAIL marker). Throws a TypeError unless
+ * leak is a boolean. Returns a fresh array of plain {file, find, replace} objects.
+ */
+export function rssFloorPatch(leak) {
+    if (typeof leak !== 'boolean') throw new TypeError('rssFloorPatch: leak must be a boolean');
+    const tag = '   // MUSTFAIL ' + (leak ? 'L-T-rss-floor' : 'L-P-rss-floor');
+    return [
+        { file: 'main.mjs', find: S_RSS_RESET, replace: S_RSS_RESET +
+            "                if (L.name !== 'CAPACITY') {" + tag + '\n' +
+            '                    globalThis.__rssFloorBallast = new WebAssembly.Memory({ initial: ' + RSS_FLOOR_BALLAST_PAGES + ' });' + tag + ' (x 64 KiB = 256 MiB)\n' +
+            '                    new Uint8Array(globalThis.__rssFloorBallast.buffer).fill(0x5a);' + tag + '\n' +
+            '                }' + tag + '\n' +
+            (leak ? '                if (cycle >= ' + RSS_FLOOR_LEAK_FROM + ') (globalThis.__rssFloorLeak ||= []).push(Buffer.allocUnsafeSlow(' +
+                RSS_FLOOR_LEAK_BYTES + ').fill(0x5a));' + tag + ' (96 MiB)\n' : '') },
+        { file: 'main.mjs', find: S_RSS_CLOSE, replace: '                globalThis.__rssFloorBallast = null;' + tag + '\n' + S_RSS_CLOSE },
+    ];
+}
 
 /**
  * Scratch-kernel tail (test/46 armAt2): rebind the module's createRegistry (a function declaration, a live
@@ -650,6 +710,21 @@ export const CONTROLS = deepFreeze([
         '        (globalThis.__soakRss ||= []).push(Buffer.allocUnsafeSlow(' + RSS_LEAK_BYTES +
         ').fill(0x5a));\n    }\n' +
         A_RETURN]] }),
+    // L-T-rss-floor (teeth (4) of LEDGER #92, Q-RSS-1 (a)): the ballast soakPatch plus a 96 MiB-per-lane-cycle leak from
+    // cycle 6; CAPACITY (no ballast) has band << Q, so its limit is the FLOORED one, and the leak still FAILs it:
+    // expect.extra.rssFloor makes the run prove that (rssFloorProblems: floor > band, limit = floor x 1.75 + 16), so a
+    // floor that never engages is a MISS. Sizing and the measured run: the RSS_FLOOR_* constants above. Every lane
+    // trips rss (and heap: arrayBuffers) too -- accepted, the spec pins CAPACITY's rss line.
+    M('L-T-rss-floor', 'tree', RSS_FLOOR_ENV, [], {
+        exit: 1, kind: 'match', lines: [], specs: ['gate=rss lane=CAPACITY'],
+        extra: { boundaries: 5 * MIN_ACTIVE_CYCLES, reason: 'end', verdict: 'FAIL', rssFloor: 'CAPACITY' },
+    }, { soakPatch: rssFloorPatch(true) }),
+    // L-P-rss-floor: its pass twin (the ballast alone, no leak) -- exit 0, zero BREACH, 55 clean boundaries, and the
+    // floor engaged on CAPACITY (rssFloor): the floored limit does not false-fail a clean lane. Measured: twin, above.
+    M('L-P-rss-floor', 'tree', RSS_FLOOR_ENV, [], {
+        exit: 0, kind: 'nobreach', lines: [], specs: [],
+        extra: { boundaries: 5 * MIN_ACTIVE_CYCLES, reason: 'end', verdict: 'PASS', rssFloor: 'CAPACITY' },
+    }, { soakPatch: rssFloorPatch(false) }),
     // L-T-retain: every registry api is pushed to a global -> tracker.size() never drains (main.mjs:316 line).
     // Sized 11 x OPS_MIN: at 11 x DEFAULT_OPS the retained registries (~500 MB per GRAPH cycle) hit the V8 heap
     // limit at cycle 7 (burst 10 probe: residentMB=3534.27 after cycle 6, then "FATAL ERROR: Ineffective
@@ -1324,8 +1399,9 @@ export function validSpec(c) {
         const x = e.extra;
         if (x === null || typeof x !== 'object') p.push('expect.extra');
         else {
-            for (const k of Object.keys(x)) if (['boundaries', 'reason', 'verdict', 'pass'].indexOf(k) === -1) p.push('expect.extra.' + k);
+            for (const k of Object.keys(x)) if (['boundaries', 'reason', 'verdict', 'pass', 'rssFloor'].indexOf(k) === -1) p.push('expect.extra.' + k);
             if (own(x, 'pass')) for (const q of passProblems(c, x.pass)) p.push(q);
+            if (own(x, 'rssFloor')) for (const q of rssFloorSpecProblems(c, x.rssFloor)) p.push(q);
         }
     }
     return p;
@@ -1356,6 +1432,41 @@ function passProblems(c, pass) {
         if (sel.indexOf(w) === -1) p.push('expect.extra.pass: ' + w + ' is not in env.SOAK_WRAP');
         if (breachW.indexOf(w) !== -1) p.push('expect.extra.pass: ' + w + ' is also named by a BREACH spec (check=' + w + ')');
     }
+    return p;
+}
+
+/**
+ * expect.extra.rssFloor (LEDGER #92 teeth (4)): the lane whose rss limit must come from the run floor. Run main only;
+ * the lane a member of the control's env.SOAK_LANES, which lists >= RSS_FLOOR_MIN_LANES lanes (the floor is a 25th
+ * percentile over every run lane's early values: with fewer lanes the ballast cannot be told from the lane itself).
+ */
+function rssFloorSpecProblems(c, lane) {
+    if (c.run !== 'main') return ['expect.extra.rssFloor belongs to run main'];
+    const p = [];
+    const lanes = c.env !== null && typeof c.env === 'object' && typeof c.env.SOAK_LANES === 'string' ? c.env.SOAK_LANES.split(',').map((l) => l.trim()).filter((l) => l.length > 0) : [];
+    if (!(lanes.length >= RSS_FLOOR_MIN_LANES)) p.push('expect.extra.rssFloor needs env.SOAK_LANES with >= ' + RSS_FLOOR_MIN_LANES + ' lanes (got ' + lanes.length + ')');
+    if (typeof lane !== 'string' || lanes.indexOf(lane) === -1) p.push('expect.extra.rssFloor: ' + JSON.stringify(lane) + ' is not in env.SOAK_LANES');
+    return p;
+}
+
+/**
+ * The run-floor problems of one lane of a burn-in summary (LEDGER #92 teeth (4); judgeMain applies it to a control
+ * with expect.extra.rssFloor). Pure. summary.perLane[lane].drift.rss must carry finite band, floor and limit; the
+ * floor must have engaged (floor > band) and the limit must be the floored one: |limit - (floor x RSS_RATIO +
+ * RSS_SLACK_MB)| <= RSS_FLOOR_TOL (0.002: the three values are r3-rounded). [] = the floor set this lane's limit.
+ */
+export function rssFloorProblems(summary, lane) {
+    const at = 'rssFloor ' + String(lane) + ': ';
+    const pl = summary !== null && typeof summary === 'object' && summary.perLane !== null && typeof summary.perLane === 'object' &&
+        typeof lane === 'string' && own(summary.perLane, lane) ? summary.perLane[lane] : null;
+    const r = pl !== null && typeof pl === 'object' && pl.drift !== null && typeof pl.drift === 'object' ? pl.drift.rss : null;
+    if (r === null || typeof r !== 'object') return [at + 'summary.perLane.' + String(lane) + '.drift.rss is missing'];
+    const p = [];
+    for (const k of ['band', 'floor', 'limit']) if (!Number.isFinite(r[k])) p.push(at + 'drift.rss.' + k + ' ' + String(r[k]) + ' is not a finite number');
+    if (p.length > 0) return p;
+    if (!(r.floor > r.band)) p.push(at + 'floor ' + r.floor + ' <= band ' + r.band + ' (the run floor did not engage)');
+    const want = r.floor * RSS_RATIO + RSS_SLACK_MB;
+    if (!(Math.abs(r.limit - want) <= RSS_FLOOR_TOL)) p.push(at + 'limit ' + r.limit + ' is not floor x ' + RSS_RATIO + ' + ' + RSS_SLACK_MB + ' = ' + want + ' (tolerance ' + RSS_FLOOR_TOL + ')');
     return p;
 }
 
@@ -1687,6 +1798,8 @@ export function judgeMain(c, r, err, so, out, problems, matched) {
     const x = e.extra;
     if (x && x.reason !== undefined && !(summary && summary.reason === x.reason)) problems.push('summary reason ' + String(summary && summary.reason) + ' != ' + x.reason);
     if (x && x.verdict !== undefined && m[1] !== x.verdict) problems.push('END verdict ' + m[1] + ' != ' + x.verdict);
+    // LEDGER #92 teeth (4): the named lane's limit must come from the engaged run floor, else a MISS naming why
+    if (x && x.rssFloor !== undefined) for (const q of rssFloorProblems(summary, x.rssFloor)) problems.push(q);
     if (c.run === 'wrap') {
         // replaces the boundaries + SoakReport steps below (SoakReport has no wrap-stream dispatch: INTEGRITY)
         for (const q of wrapJudge(c, recs, m[1], err)) problems.push(q);

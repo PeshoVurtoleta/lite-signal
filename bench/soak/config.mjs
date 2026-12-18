@@ -105,6 +105,12 @@ const CONSTANTS = Object.freeze({
     HEAP_SLACK_MB: 2,
     RSS_RATIO: 1.75,
     RSS_SLACK_MB: 16,
+    // RSS_FLOOR_PCT (LEDGER #92 amendment, Q-RSS-1 (a)): "rss gate: band' = max(median of the lane's first GATE_N
+    // post-warm-up rss.p95MB, Q), Q = the nearest-rank 25th percentile of rss.p95MB over ALL lanes' first GATE_N
+    // post-warm-up cycles of the run; late, RSS_RATIO 1.75, RSS_SLACK_MB 16 and the D-B6 late window unchanged; fewer
+    // than GATE_N post-warm-up cycles on any selected lane keeps today's INCONCLUSIVE." ALL lanes = the lanes that RUN
+    // (a skipped lane neither feeds Q nor makes rss INCONCLUSIVE; addendum A1). gates.mjs rssRunFloor computes Q.
+    RSS_FLOOR_PCT: 25,
     // RSS_BUF (B-B3): the RssSampler capacity (rss.mjs re-exports it) AND the cap of the rss gate's late window,
     // k = min(max(1, floor(post / 4)), RSS_BUF) post-warm-up cycles (maintainer ruling D-B6, burst 81)
     RSS_BUF: 256,
@@ -172,7 +178,7 @@ export const {
     DEFAULT_OPS, OPS_MIN, OPS_MAX, SMOKE_CYCLES, SMOKE_OPS, DEFAULT_SEED,
     CHECK_P, WORLD_STEPS, LARGE_WORLD_EVERY, SHAPE_EVERY, MARK_DEDUPE_NOTE, MAX_DEPTH,
     SCEN_MIN, SCEN_MIN_SMOKE, FAIL_CAP, DETAIL_MAX, CHECK_FLOOR, CHECK_FLOOR_SMOKE, BOX_WORLD_FLOOR, BOX_WORLD_FLOOR_SMOKE, SNAP_FLOOR, SNAP_FLOOR_SMOKE, TAINT_SKIP_MAX,
-    HEAP_RATIO, HEAP_SLACK_MB, RSS_RATIO, RSS_SLACK_MB, RSS_BUF, SKETCH_ALPHA, LATENCY_METHODS, LATENCY_UNTIMED,
+    HEAP_RATIO, HEAP_SLACK_MB, RSS_RATIO, RSS_SLACK_MB, RSS_FLOOR_PCT, RSS_BUF, SKETCH_ALPHA, LATENCY_METHODS, LATENCY_UNTIMED,
     DRAIN_MS, DRAIN_TRIES, RETAIN_MAX, RETAIN_BAD_BOUNDARIES,
     W5_BOP_FAIL, W5_ITER, W5_BATCHES, W5_WARMUP,
     SEMI_SPACE_MB, WRAP_CHUNK, NS_K_CYCLE, WRAP_MAX_NODES, W4_SAMPLE_MASK, REPR_TIMEOUT_MS, BASELINE_MAX_BYTES, NEARWRAP_K_MAX,

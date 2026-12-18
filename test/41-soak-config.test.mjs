@@ -427,6 +427,11 @@ test('gatesBlock() keys equal the exported constants, value for value (L20: the 
     assert.equal(CFG.gatesBlock().CHECK_P, 0.4, 'a fresh copy each call');
 });
 
+test('RSS_FLOOR_PCT is 25 (LEDGER #92, Q-RSS-1 (a)): exported and in gatesBlock()', () => {
+    assert.equal(CFG.RSS_FLOOR_PCT, 25);
+    assert.equal(CFG.gatesBlock().RSS_FLOOR_PCT, 25);
+});
+
 /* -- spawned: end-to-end lower-case key, existing SOAK_OUT, strict required provenance ------------------ */
 
 test('T-cfg soak_lanes=grpah (lower-case key) exits 2 instead of running every lane', () => {

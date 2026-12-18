@@ -134,7 +134,8 @@ export const CHECKS = deepFreeze({
     // B-B3b (burst 82): a second heap tooth of another kind -- L-T-leak retains foreign arrays per createNode,
     // L-T-graveyard the engine's own released ReactiveLinks (freeLink never refills the free list)
     'gate:heap': ['L-T-leak', 'L-T-graveyard'],
-    'gate:rss': ['L-T-rss'],
+    // LEDGER #92 teeth (4) (Q-RSS-1 (a)): L-T-rss-floor FAILs CAPACITY under the ENGAGED run floor (expect.extra.rssFloor)
+    'gate:rss': ['L-T-rss', 'L-T-rss-floor'],
     'gate:retention': ['L-T-retain'],
     'gate:coverage': T_COV.slice(),
     'gate:check-floor': ['T-floor-BATCH'],
@@ -321,6 +322,8 @@ const MF = 'bench/soak/_mustfail.mjs';
 export const NOT_TEETH = deepFreeze({
     'L-P-INTERIM': 'interim pass control, GRAPH,BATCH on headpatched (' + MF + ' L-P-INTERIM comment; ' + SPEC + ':500, :541-543)',
     'L-P-INTERIM-ERROR': 'interim pass control, ERROR on headpatched, explained by tolerated divergences only (' + SPEC + ':501, :541-543)',
+    // LEDGER #92 teeth (4): the pass twin of L-T-rss-floor (gate:rss), the ballast without the leak; keyed in CONTROLS order (audit lists orphans in that order)
+    'L-P-rss-floor': 'the rss run-floor pass control on the tree, the ballast soakPatch without the leak, floor engaged on CAPACITY (' + MF + ' L-P-rss-floor comment)',
     'P-INTERIM-ERROR-clean': "L-P-INTERIM-ERROR's run on preb33g2 (preb33 + the AUD-F G2 catch-arm line, D-b199-2; " + MF + ' P-INTERIM-ERROR-clean comment: a false DIV-F21 label is a MISS; F21 teeth: test/58)',
     'P-HOOK-HP': 'the HOOK pass control on headpatched (' + MF + ' P-HOOK-HP comment)',
     'P-HOOK-TREE': 'the HOOK pass control on the tree (' + MF + ' P-HOOK-TREE comment)',

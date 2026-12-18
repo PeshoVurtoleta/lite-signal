@@ -96,7 +96,8 @@ function rec(lane, cycle, over = {}) {
 function laneRun(n, perCycle, opts = {}) {
     const L = new G.LaneGates({ lane: 'GRAPH', oracles: opts.oracles || ORA, required: ['a', 'b'] });
     for (let c = 0; c < n; c++) L.push(rec('GRAPH', c, perCycle(c)));
-    return L.compute({ smoke: opts.smoke === true });
+    // LEDGER #92: the run floor Q of a one-lane run (Q <= band there, so a single-lane limit stays band x 1.75 + 16)
+    return L.compute({ smoke: opts.smoke === true, rssFloorMB: G.rssRunFloor([L]) });
 }
 
 test('LaneGates heap: medians come from the per-lane early/late windows; warm-up feeds no drift', () => {
@@ -121,6 +122,7 @@ test('ASSERTION 2 rss end to end (pins gate id rss, drift.rss, breach, one cause
     assert.equal(red.gates.rss.verdict, 'FAIL');
     assert.equal(red.status, 'FAIL');
     assert.deepEqual([red.drift.rss.band, red.drift.rss.late, red.drift.rss.limit], [100, 200, 191]);
+    assert.equal(red.drift.rss.floor, 100, 'one lane: Q = the 2nd of its 5 band values (nearest-rank 25th of n = 5)');
     assert.ok(red.breaches.some((b) => b.gate === 'rss'), JSON.stringify(red.breaches));
     const green = laneRun(11, mk(190));
     assert.equal(green.gates.rss.verdict, 'PASS', JSON.stringify(green.causes));
@@ -129,6 +131,13 @@ test('ASSERTION 2 rss end to end (pins gate id rss, drift.rss, breach, one cause
     const short = laneRun(10, () => ({}));
     assert.equal(short.status, 'INCONCLUSIVE');
     assert.deepEqual(short.causes.map((c) => c.line), ['soak: INCONCLUSIVE -- lane GRAPH ran 9 post-warm-up cycles < 10']);
+    // LEDGER #92 fail closed: an ACTIVE rule (11 cycles = 10 post) with a missing, NaN or Infinity run floor FAILs
+    // (kills a compute() that coerces a missing floor to 0, and a guard that lets an Infinity floor pass every late)
+    const L = new G.LaneGates({ lane: 'GRAPH', oracles: ORA, required: ['a', 'b'] });
+    for (let c = 0; c < 11; c++) L.push(rec('GRAPH', c));
+    assert.equal(L.compute({ smoke: false }).gates.rss.verdict, 'FAIL');
+    assert.equal(L.compute({ smoke: false, rssFloorMB: NaN }).gates.rss.verdict, 'FAIL');
+    assert.equal(L.compute({ smoke: false, rssFloorMB: Infinity }).gates.rss.verdict, 'FAIL');
 });
 
 test('LaneGates rss windows (D-B6): late = p95 of the last k = min(max(1, floor(post / 4)), 256) post cycles, ring-wrapped', () => {
@@ -612,8 +621,8 @@ test('QA boundary LaneGates: zero records is not PASS; compute twice is idempote
     assert.notEqual(empty.status, 'PASS', 'a lane that ran nothing has no evidence');
     const L = new G.LaneGates({ lane: 'GRAPH', oracles: ORA, required: ['a', 'b'] });
     for (let c = 0; c < 11; c++) L.push(rec('GRAPH', c));
-    const a = L.compute({ smoke: false });
-    const b = L.compute({ smoke: false });
+    const a = L.compute({ smoke: false, rssFloorMB: G.rssRunFloor([L]) });
+    const b = L.compute({ smoke: false, rssFloorMB: G.rssRunFloor([L]) });
     assert.equal(a.status, 'PASS', JSON.stringify(a.causes));
     assert.deepEqual(b, a, 'compute is a read: a second call returns the same result');
     const big = new G.LaneGates({ lane: 'GRAPH', oracles: ORA, required: ['a', 'b'] });
@@ -667,7 +676,7 @@ test('QA boundary judgeRun: empty lanes, null lane, duplicate lane result, statu
     assert.throws(() => G.judgeRun({ ...base, lanes: null }), TypeError);
     const L = new G.LaneGates({ lane: 'GRAPH', oracles: ORA, required: ['a', 'b'] });
     for (let c = 0; c < 11; c++) L.push(rec('GRAPH', c));
-    const r = L.compute({ smoke: false });
+    const r = L.compute({ smoke: false, rssFloorMB: G.rssRunFloor([L]) });
     assert.equal(G.judgeRun({ ...base, lanes: [r, r] }).verdict, 'PASS');
     for (const s of ['SKIP', 'SMOKE', null, undefined, NaN]) {
         assert.throws(() => G.judgeRun({ ...base, lanes: [{ ...r, status: s }] }), G.GateInputError, 'status ' + String(s));

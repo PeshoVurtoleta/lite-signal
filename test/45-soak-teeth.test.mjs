@@ -31,9 +31,9 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { universe, CHECKS, GAPS, UNREACHABLE, TEST_ANCHORS, NOT_TEETH, audit, controlMatches } from '../bench/soak/teeth.mjs';
-import { CONTROLS, CONTROL_NAMES, validSpec, staleAnchors, patch, buildKernel, buildSoakPatches, runControl, judgeMain, unexpectedInconclusive, LONG_RE, SHORT_RE, wrapJudge, BASES, verifyControls, LC_ITER_PATCH } from '../bench/soak/_mustfail.mjs';
+import { CONTROLS, CONTROL_NAMES, validSpec, staleAnchors, patch, buildKernel, buildSoakPatches, runControl, judgeMain, unexpectedInconclusive, LONG_RE, SHORT_RE, wrapJudge, BASES, verifyControls, LC_ITER_PATCH, rssFloorProblems, rssFloorPatch } from '../bench/soak/_mustfail.mjs';
 import { GATES, oracleFamily, INCONCLUSIVE_CAUSES } from '../bench/soak/gates.mjs';
-import { GATE_N, WARMUP_CYCLES, MIN_ACTIVE_CYCLES } from '../bench/soak/config.mjs';
+import { GATE_N, WARMUP_CYCLES, MIN_ACTIVE_CYCLES, DEFAULT_OPS } from '../bench/soak/config.mjs';
 import { SIGS } from '../bench/soak/oracles.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -758,7 +758,7 @@ test('teeth j: B5 -- validSpec: extra.pass is wrap-only, a non-empty list of dis
 });
 
 test('teeth j: B5 -- audit(): every _mustfail control is under some CHECKS id or in NOT_TEETH (orphan control: <name>)', () => {
-    assert.deepEqual(Object.keys(NOT_TEETH), ['L-P-INTERIM', 'L-P-INTERIM-ERROR', 'P-INTERIM-ERROR-clean', 'P-HOOK-HP', 'P-HOOK-TREE', 'P-LC-tree', 'T-mark', 'P-OWNER-TREE', 'P-RC-TREE', 'P-SC-TREE', 'P-SC-HP', 'L-REGISTRY', 'P-REG-TREE', 'P-CAP-TREE', 'P-BOX-TREE', 'P-LITEBOX-TREE', 'P-SNAP-TREE']);
+    assert.deepEqual(Object.keys(NOT_TEETH), ['L-P-INTERIM', 'L-P-INTERIM-ERROR', 'L-P-rss-floor', 'P-INTERIM-ERROR-clean', 'P-HOOK-HP', 'P-HOOK-TREE', 'P-LC-tree', 'T-mark', 'P-OWNER-TREE', 'P-RC-TREE', 'P-SC-TREE', 'P-SC-HP', 'L-REGISTRY', 'P-REG-TREE', 'P-CAP-TREE', 'P-BOX-TREE', 'P-LITEBOX-TREE', 'P-SNAP-TREE']);
     assert.ok(CHECKS['cause:scenario'].includes('P-HOOK-TREE-COVOFF'), 'the b93 HOOK cov-off scenario control is a cause:scenario tooth');
     assert.deepEqual(live({ controls: CONTROL_NAMES.concat(['X-orphan']) }), ['orphan control: X-orphan']);
     assert.deepEqual(live({ controls: CONTROL_NAMES.concat(['X-orphan']), notTeeth: Object.assign({}, NOT_TEETH, { 'X-orphan': 'a reason' }) }), []);
@@ -2011,4 +2011,143 @@ test('teeth x: T-cov-ERROR expects exactly its knock-on aggregate line (O-b177-1
     const dropped = copy(c.expect);
     dropped.lines = [];
     assert.deepEqual(unexpectedInconclusive(dropped, both, N2_SUM(both)), ['unexpected INCONCLUSIVE: ' + both[1]]);
+});
+
+/* ---- z. the rss run-floor teeth (LEDGER #92 teeth (4), Q-RSS-1 (a); .handoff/rss-fix PLAN-control TASKS 1-5) ---- */
+
+// The measured t0 edits (.handoff/rss-fix/evidence/t0/patch-{twin,leak}.diff), spelled here independently of
+// _mustfail.mjs's constants: 4096 x 64 KiB = 256 MiB ballast in every lane but CAPACITY, 96 MiB leak from cycle 6.
+const RF_RESET = '                rssSampler.reset();\n';
+const RF_CLOSE = '                const closed = await closeBoundary({\n';
+const rfBuilt = (tag, leak) => {
+    const m = '   // MUSTFAIL ' + tag;
+    return [RF_RESET +
+        "                if (L.name !== 'CAPACITY') {" + m + '\n' +
+        '                    globalThis.__rssFloorBallast = new WebAssembly.Memory({ initial: 4096 });' + m + ' (x 64 KiB = 256 MiB)\n' +
+        '                    new Uint8Array(globalThis.__rssFloorBallast.buffer).fill(0x5a);' + m + '\n' +
+        '                }' + m + '\n' +
+        (leak ? '                if (cycle >= 6) (globalThis.__rssFloorLeak ||= []).push(Buffer.allocUnsafeSlow(100663296).fill(0x5a));' + m + ' (96 MiB)\n' : ''),
+    '                globalThis.__rssFloorBallast = null;' + m + '\n' + RF_CLOSE];
+};
+const RF_LANES = 'HOOK,LIFECYCLE,OWNER,REGISTRY,CAPACITY';
+
+test('teeth z: L-T-rss-floor / L-P-rss-floor are pinned -- tree, 5 lanes x 11 x DEFAULT_OPS, the main.mjs ballast soakPatch, gate:rss pairing', () => {
+    assert.equal(WARMUP_CYCLES + GATE_N, 6, 'the leak starts past every band window');
+    assert.equal(100663296, 96 * 1024 * 1024);
+    const env = { SOAK_LANES: RF_LANES, SOAK_CYCLES: String(MIN_ACTIVE_CYCLES), SOAK_OPS: String(DEFAULT_OPS) };
+    const rows = [
+        ['L-T-rss-floor', { exit: 1, kind: 'match', lines: [], specs: ['gate=rss lane=CAPACITY'], extra: { boundaries: 55, reason: 'end', verdict: 'FAIL', rssFloor: 'CAPACITY' } }, true],
+        ['L-P-rss-floor', { exit: 0, kind: 'nobreach', lines: [], specs: [], extra: { boundaries: 55, reason: 'end', verdict: 'PASS', rssFloor: 'CAPACITY' } }, false],
+    ];
+    const mainSrc = readFileSync(join(ROOT, 'bench', 'soak', 'main.mjs'), 'utf8');
+    assert.equal(mainSrc.split(RF_RESET).length - 1, 1, 'rssSampler.reset() occurs exactly once in main.mjs');
+    assert.equal(mainSrc.split(RF_CLOSE).length - 1, 1, 'the closeBoundary call occurs exactly once in main.mjs');
+    for (const [name, expect, leak] of rows) {
+        const c = CONTROLS.find((x) => x.name === name);
+        assert.ok(c, name);
+        assert.ok(LONG_RE.test(name) && !SHORT_RE.test(name), name + ': long battery');
+        assert.deepEqual([c.run, c.base, c.env, c.argv, c.flags, c.patches, c.arm, c.expect], ['main', 'tree', env, [], ['--expose-gc'], [], null, expect], name);
+        assert.deepEqual(validSpec(c), [], name);
+        const [r1, r2] = rfBuilt(name, leak);
+        assert.deepEqual(c.soakPatch, [{ file: 'main.mjs', find: RF_RESET, replace: r1 }, { file: 'main.mjs', find: RF_CLOSE, replace: r2 }], name);
+        assert.deepEqual(c.soakPatch, rssFloorPatch(leak), name + ': = rssFloorPatch(' + leak + ')');
+        const b = buildSoakPatches(c);
+        assert.equal(b.length, 2, name);
+        assert.ok(b.every((x) => x.file === 'main.mjs' && x.src === mainSrc.replace(RF_RESET, () => r1).replace(RF_CLOSE, () => r2)), name + ': the copy = main.mjs with exactly the two hunks');
+        assert.equal(buildKernel(c).src, readFileSync(join(ROOT, 'Signal.js'), 'utf8'), name + ': the kernel is the unpatched tree');
+    }
+    // the leak line is the ONLY difference between the twins
+    assert.equal(rssFloorPatch(true)[0].replace.indexOf('__rssFloorLeak') !== -1, true);
+    assert.equal(rssFloorPatch(false)[0].replace.indexOf('__rssFloorLeak'), -1);
+    assert.notEqual(rssFloorPatch(true), rssFloorPatch(true), 'a fresh array per call');
+    for (const bad of [undefined, null, 1, 0, 'true', {}]) assert.throws(() => rssFloorPatch(bad), { name: 'TypeError', message: 'rssFloorPatch: leak must be a boolean' }, String(bad));
+    assert.deepEqual(CHECKS['gate:rss'], ['L-T-rss', 'L-T-rss-floor']);
+    assert.equal(typeof NOT_TEETH['L-P-rss-floor'], 'string');
+    // the gate:rss pairing: an L-T-rss-floor that expects another gate's line does not back gate:rss
+    const ctl = copy(CONTROLS);
+    ctl.find((x) => x.name === 'L-T-rss-floor').expect.specs = ['gate=heap lane=CAPACITY'];
+    assert.deepEqual(pairing(CHECKS, ctl), ['gate:rss: L-T-rss-floor -- no BREACH spec naming gate=rss']);
+});
+
+// a burn-in summary whose CAPACITY drift.rss reads `rss` (the twin's measured t0 values by default: floor engaged)
+const RF_GOOD = { band: 521.547, floor: 776.25, late: 524.703, limit: 1374.438, status: 'PASS' };
+const rfSum = (rss) => ({ type: 'summary', reason: 'end', inconclusive: [], perLane: { CAPACITY: { status: 'PASS', drift: { heap: {}, rss } } } });
+const rfAt = 'rssFloor CAPACITY: ';
+
+test('teeth z: rssFloorProblems -- [] only when band / floor / limit are finite, floor > band and limit = floor x 1.75 + 16 (+-0.002)', () => {
+    assert.deepEqual(rssFloorProblems(rfSum(RF_GOOD), 'CAPACITY'), []);
+    const w = (o) => rssFloorProblems(rfSum(Object.assign({}, RF_GOOD, o)), 'CAPACITY');
+    // floor not above the band (each limit consistent with the floor, so the floor rule is the only problem)
+    assert.deepEqual(w({ floor: 521.547, limit: 928.707 }), [rfAt + 'floor 521.547 <= band 521.547 (the run floor did not engage)']);
+    assert.deepEqual(w({ floor: 500, limit: 891 }), [rfAt + 'floor 500 <= band 521.547 (the run floor did not engage)']);
+    assert.deepEqual(w({ band: 776.249 }), [], 'floor 0.001 above the band engages');
+    // every field finite (null is not zero; a missing field is the pre-#92 gates.mjs stream)
+    for (const k of ['band', 'floor', 'limit']) {
+        for (const v of [undefined, null, NaN, Infinity, '776.25']) {
+            assert.deepEqual(w({ [k]: v }), [rfAt + 'drift.rss.' + k + ' ' + String(v) + ' is not a finite number'], k + ' ' + String(v));
+        }
+        const gone = Object.assign({}, RF_GOOD);
+        delete gone[k];
+        assert.deepEqual(rssFloorProblems(rfSum(gone), 'CAPACITY'), [rfAt + 'drift.rss.' + k + ' undefined is not a finite number'], k + ' missing');
+    }
+    // the limit is the FLOORED one: from the band, or off by 0.003 either way, is a problem; 0.0015 is inside
+    assert.deepEqual(w({ limit: 928.707 }), [rfAt + 'limit 928.707 is not floor x 1.75 + 16 = 1374.4375 (tolerance 0.002)']);
+    assert.deepEqual(w({ limit: 1374.4405 }), [rfAt + 'limit 1374.4405 is not floor x 1.75 + 16 = 1374.4375 (tolerance 0.002)']);
+    assert.deepEqual(w({ limit: 1374.4345 }), [rfAt + 'limit 1374.4345 is not floor x 1.75 + 16 = 1374.4375 (tolerance 0.002)']);
+    assert.deepEqual(w({ limit: 1374.439 }), []);
+    assert.deepEqual(w({ limit: 1374.436 }), []);
+    // both problems at once
+    assert.deepEqual(w({ floor: 500, limit: 1374.438 }), [rfAt + 'floor 500 <= band 521.547 (the run floor did not engage)', rfAt + 'limit 1374.438 is not floor x 1.75 + 16 = 891 (tolerance 0.002)']);
+    // no drift.rss for the lane: fail closed
+    const miss = (sum, lane) => rssFloorProblems(sum, lane);
+    assert.deepEqual(miss(rfSum(RF_GOOD), 'HOOK'), ['rssFloor HOOK: summary.perLane.HOOK.drift.rss is missing']);
+    assert.deepEqual(miss(null, 'CAPACITY'), [rfAt + 'summary.perLane.CAPACITY.drift.rss is missing']);
+    assert.deepEqual(miss({ type: 'summary' }, 'CAPACITY'), [rfAt + 'summary.perLane.CAPACITY.drift.rss is missing']);
+    assert.deepEqual(miss({ perLane: { CAPACITY: { status: 'SKIP' } } }, 'CAPACITY'), [rfAt + 'summary.perLane.CAPACITY.drift.rss is missing']);
+    assert.deepEqual(miss({ perLane: { CAPACITY: { drift: { heap: {} } } } }, 'CAPACITY'), [rfAt + 'summary.perLane.CAPACITY.drift.rss is missing']);
+    assert.deepEqual(miss({ perLane: Object.create({ CAPACITY: { drift: { rss: RF_GOOD } } }) }, 'CAPACITY'), [rfAt + 'summary.perLane.CAPACITY.drift.rss is missing'], 'an inherited lane is not the lane');
+    assert.deepEqual(miss(rfSum(RF_GOOD), 7), ['rssFloor 7: summary.perLane.7.drift.rss is missing']);
+});
+
+test('teeth z: validSpec expect.extra.rssFloor -- run main, the lane in env.SOAK_LANES, >= 5 lanes', () => {
+    const base = () => copy(CONTROLS.find((x) => x.name === 'L-P-rss-floor'));
+    const v = (f) => { const c = base(); f(c); return validSpec(c); };
+    assert.deepEqual(v(() => {}), []);
+    assert.deepEqual(v((c) => { c.env.SOAK_LANES = RF_LANES + ',GRAPH'; }), [], '6 lanes');
+    assert.deepEqual(v((c) => { c.env.SOAK_LANES = 'HOOK,LIFECYCLE,OWNER,CAPACITY'; }), ['expect.extra.rssFloor needs env.SOAK_LANES with >= 5 lanes (got 4)']);
+    assert.deepEqual(v((c) => { c.expect.extra.rssFloor = 'GRAPH'; }), ['expect.extra.rssFloor: "GRAPH" is not in env.SOAK_LANES']);
+    assert.deepEqual(v((c) => { c.expect.extra.rssFloor = 7; }), ['expect.extra.rssFloor: 7 is not in env.SOAK_LANES']);
+    assert.deepEqual(v((c) => { delete c.env.SOAK_LANES; }), ['expect.extra.rssFloor needs env.SOAK_LANES with >= 5 lanes (got 0)', 'expect.extra.rssFloor: "CAPACITY" is not in env.SOAK_LANES']);
+    for (const run of ['wrap', 'cfg']) {
+        assert.ok(v((c) => { c.run = run; delete c.soakPatch; }).includes('expect.extra.rssFloor belongs to run main'), run);
+        assert.ok(!v((c) => { c.run = run; delete c.soakPatch; delete c.expect.extra.rssFloor; }).includes('expect.extra.rssFloor belongs to run main'), run + ' without rssFloor');
+    }
+    // the key is known only as rssFloor
+    assert.deepEqual(v((c) => { c.expect.extra.rssfloor = 'CAPACITY'; }), ['expect.extra.rssfloor']);
+});
+
+test('teeth z: judgeMain -- a control with expect.extra.rssFloor MISSes on a summary whose floor did not set the limit (forged stream)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'teeth-z-'));
+    try {
+        const out = join(dir, 'run.jsonl');
+        const judge = (c, rss) => {
+            writeFileSync(out, JSON.stringify({ type: 'header' }) + '\n' + JSON.stringify(rfSum(rss)) + '\n');
+            const problems = [], matched = [];
+            judgeMain(c, { status: 0 }, [], ['soak: END verdict=PASS exit=0 records=2'], out, problems, matched);
+            return problems.filter((q) => q.indexOf('rssFloor ') === 0);
+        };
+        const c = copy(CONTROLS.find((x) => x.name === 'L-P-rss-floor'));
+        c.expect.extra = { rssFloor: 'CAPACITY' };   // the forged stream has no cycle records (boundaries is the real run's check)
+        assert.deepEqual(judge(c, RF_GOOD), []);
+        assert.deepEqual(judge(c, Object.assign({}, RF_GOOD, { floor: 521.547, limit: 928.707 })), [rfAt + 'floor 521.547 <= band 521.547 (the run floor did not engage)']);
+        // a pre-#92 gates.mjs writes no floor (JSON drops undefined; NaN serializes as null)
+        const old = Object.assign({}, RF_GOOD, { limit: 928.707 });
+        delete old.floor;
+        assert.deepEqual(judge(c, old), [rfAt + 'drift.rss.floor undefined is not a finite number']);
+        assert.deepEqual(judge(c, Object.assign({}, RF_GOOD, { floor: NaN })), [rfAt + 'drift.rss.floor null is not a finite number']);
+        // without expect.extra.rssFloor the same summary is not judged for it
+        const n = copy(c);
+        n.expect.extra = { reason: 'end' };
+        assert.deepEqual(judge(n, old), []);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });

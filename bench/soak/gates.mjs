@@ -30,7 +30,7 @@
 import {
     GATE_N, WARMUP_CYCLES, HEAP_RATIO, HEAP_SLACK_MB, RETAIN_MAX, RETAIN_BAD_BOUNDARIES,
     SCEN_MIN, SCEN_MIN_SMOKE, CHECK_FLOOR, CHECK_FLOOR_SMOKE, BOX_WORLD_FLOOR, BOX_WORLD_FLOOR_SMOKE, SNAP_FLOOR, SNAP_FLOOR_SMOKE, TAINT_SKIP_MAX, VERDICT, EXIT_CODE,
-    RSS_RATIO, RSS_SLACK_MB, RSS_BUF,
+    RSS_RATIO, RSS_SLACK_MB, RSS_FLOOR_PCT, RSS_BUF,
 } from './config.mjs';
 import { p95, bandMedian } from './rss.mjs';
 import { CHECK_NAMES, SKIP_NAMES, isLiteFamily } from './exec.mjs';
@@ -199,22 +199,55 @@ export function heapRule(input) {
 }
 
 /**
- * rss (kind fail; LP section 7, B-B3): late p95 rss <= band median x RSS_RATIO + RSS_SLACK_MB, over the per-cycle
- * rss.p95MB values of the lane's post-warm-up cycles. bandMB = the median of the first min(GATE_N, post) of them,
- * lateMB = the p95 of the last k = min(max(1, floor(post / 4)), RSS_BUF) (D-B6; LaneGates.compute picks both).
+ * rss (kind fail; LP section 7, B-B3; LEDGER #92 amendment, Q-RSS-1 (a)): late p95 rss <= max(band, floor) x RSS_RATIO
+ * + RSS_SLACK_MB, over the per-cycle rss.p95MB values of the lane's post-warm-up cycles. bandMB = the median of the
+ * first min(GATE_N, post) of them, lateMB = the p95 of the last k = min(max(1, floor(post / 4)), RSS_BUF) (D-B6;
+ * LaneGates.compute picks both); floorMB = Q, the run floor of rssRunFloor (the nearest-rank RSS_FLOOR_PCT percentile
+ * of every run lane's first GATE_N post-warm-up rss.p95MB), passed in by compute({ rssFloorMB }).
  * Active only at post >= 2N, like heap; below that a smoke run is SMOKE and any other run INCONCLUSIVE
- * ('post-cycles'). `!(lateMB <= limit)` makes a NaN band or late a FAIL, never a PASS.
+ * ('post-cycles'), whatever the floor. On the active rule a floor that is not a finite number >= 0 (NaN, undefined,
+ * null, a string, +-Infinity, negative) makes the limit NaN -> FAIL: Number.isFinite is required because
+ * Math.max(x, null) === x and an Infinity floor would pass every late.
+ * `!(lateMB <= limit)` makes a NaN band, floor or late a FAIL, never a PASS.
  */
 export function rssRule(input) {
     const need = 2 * GATE_N;
     if (input.smoke === true) return { verdict: S, need, post: input.post };
     if (!(input.post >= need)) return { verdict: I, cause: 'post-cycles', need, post: input.post };
-    const limit = input.bandMB * RSS_RATIO + RSS_SLACK_MB;
+    const floorMB = input.floorMB;
+    const limit = Number.isFinite(floorMB) && floorMB >= 0 ? Math.max(input.bandMB, floorMB) * RSS_RATIO + RSS_SLACK_MB : NaN;
     const red = !(input.lateMB <= limit);
     return {
-        verdict: red ? F : P, band: r3(input.bandMB), late: r3(input.lateMB), limit: r3(limit), post: input.post,
-        detail: red ? 'late=' + r3(input.lateMB) + 'MB > limit=' + r3(limit) + 'MB (band=' + r3(input.bandMB) + 'MB x ' + RSS_RATIO + ' + ' + RSS_SLACK_MB + ')' : '',
+        verdict: red ? F : P, band: r3(input.bandMB), floor: r3(floorMB), late: r3(input.lateMB), limit: r3(limit), post: input.post,
+        detail: red ? 'late=' + r3(input.lateMB) + 'MB > limit=' + r3(limit) + 'MB (max(band=' + r3(input.bandMB) + 'MB, floor=' + r3(floorMB) + 'MB) x ' + RSS_RATIO + ' + ' + RSS_SLACK_MB + ')' : '',
     };
+}
+
+/**
+ * The run floor Q of the rss rule (LEDGER #92 amendment, Q-RSS-1 (a)): the nearest-rank RSS_FLOOR_PCT percentile of
+ * rss.p95MB over the first GATE_N post-warm-up cycles of EVERY lane in laneGatesList (the LaneGates of the lanes that
+ * RUN: a skipped lane has none, so it neither feeds Q nor makes rss INCONCLUSIVE; addendum A1). n = GATE_N x lanes,
+ * Q = sorted[floor((RSS_FLOOR_PCT x n + 99) / 100) - 1] (ceil(pct x n / 100) in integers, 1-based rank). NaN for an
+ * empty list or when any lane has post < GATE_N (that lane is INCONCLUSIVE post-cycles already, and a NaN floor
+ * FAILs any ACTIVE rule, never PASSes it). Called ONCE per summary (main summarize, SoakReport checkSummary).
+ * Cold: one Float64Array(n) per call. A non-array list or a member that is not a LaneGates -> TypeError.
+ */
+export function rssRunFloor(laneGatesList) {
+    if (!Array.isArray(laneGatesList)) throw new TypeError('rssRunFloor: laneGatesList must be an array of LaneGates');
+    for (const g of laneGatesList) {
+        if (!(g instanceof LaneGates)) throw new TypeError('rssRunFloor: every member must be a LaneGates');
+    }
+    const lanes = laneGatesList.length;
+    if (lanes === 0) return NaN;
+    for (const g of laneGatesList) if (!(g.post >= GATE_N && g.rss.earlyCount >= GATE_N)) return NaN;
+    const n = GATE_N * lanes;
+    const all = new Float64Array(n);
+    for (let i = 0; i < lanes; i++) {
+        const early = laneGatesList[i].rss.early;
+        for (let j = 0; j < GATE_N; j++) all[i * GATE_N + j] = early[j];
+    }
+    all.sort();
+    return all[Math.floor((RSS_FLOOR_PCT * n + 99) / 100) - 1];
 }
 
 /** One boundary's retention state: 'ok', 'bad' (something outlived its world) or 'unmeasured'. */
@@ -362,6 +395,9 @@ function deepFreeze(o) {
 
 const HEAP_LIMIT_AT_10 = 10 * HEAP_RATIO + HEAP_SLACK_MB;
 const RSS_LIMIT_AT_100 = 100 * RSS_RATIO + RSS_SLACK_MB;
+// LEDGER #92 floor teeth: max(band, floor) picks the floor (band 380 < floor 820) and the band (band 900 > floor 820)
+const RSS_LIMIT_FLOOR_820 = 820 * RSS_RATIO + RSS_SLACK_MB;   // 1451
+const RSS_LIMIT_BAND_900 = 900 * RSS_RATIO + RSS_SLACK_MB;    // 1591
 const TAINT_K = Math.floor(TAINT_SKIP_MAX * 1000);
 
 export const GATES = Object.freeze([
@@ -386,12 +422,21 @@ export const GATES = Object.freeze([
     }),
     Object.freeze({
         id: 'rss', kind: 'fail', check: rssRule, teeth: 'L-T-rss',
-        pass: deepFreeze([{ smoke: false, post: 2 * GATE_N, bandMB: 100, lateMB: RSS_LIMIT_AT_100 - 0.1 }]),
+        pass: deepFreeze([{ smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: 100, lateMB: RSS_LIMIT_AT_100 - 0.1 },
+            { smoke: false, post: 2 * GATE_N, bandMB: 380, floorMB: 820, lateMB: RSS_LIMIT_FLOOR_820 - 0.1 },
+            { smoke: false, post: 2 * GATE_N, bandMB: 900, floorMB: 820, lateMB: RSS_LIMIT_BAND_900 - 0.1 }]),
         mustFail: deepFreeze([
-            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, lateMB: RSS_LIMIT_AT_100 + 0.1 }, expect: F, why: 'late p95 above band x ratio + slack' },
-            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, lateMB: NaN }, expect: F, why: 'a NaN late p95 fails closed' },
-            { input: { smoke: false, post: 2 * GATE_N, bandMB: NaN, lateMB: 100 }, expect: F, why: 'a NaN band median fails closed' },
-            { input: { smoke: false, post: 2 * GATE_N - 1, bandMB: 100, lateMB: 100 }, expect: I, why: 'below the 2N active floor' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: 100, lateMB: RSS_LIMIT_AT_100 + 0.1 }, expect: F, why: 'late p95 above band x ratio + slack' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: 100, lateMB: NaN }, expect: F, why: 'a NaN late p95 fails closed' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: NaN, floorMB: 100, lateMB: 100 }, expect: F, why: 'a NaN band median fails closed' },
+            { input: { smoke: false, post: 2 * GATE_N - 1, bandMB: 100, floorMB: 100, lateMB: 100 }, expect: I, why: 'below the 2N active floor' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 380, floorMB: 820, lateMB: RSS_LIMIT_FLOOR_820 + 0.1 }, expect: F, why: 'late p95 above floor x ratio + slack (floor > band)' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 900, floorMB: 820, lateMB: RSS_LIMIT_BAND_900 + 0.1 }, expect: F, why: 'late p95 above band x ratio + slack (band > floor)' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: NaN, lateMB: 100 }, expect: F, why: 'a NaN run floor fails closed' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: undefined, lateMB: 100 }, expect: F, why: 'a missing run floor fails closed' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: null, lateMB: 100 }, expect: F, why: 'a null run floor is not zero (Math.max(x, null) === x)' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: -1, lateMB: 100 }, expect: F, why: 'a negative run floor fails closed' },
+            { input: { smoke: false, post: 2 * GATE_N, bandMB: 100, floorMB: Infinity, lateMB: 100 }, expect: F, why: 'an Infinity floor fails closed' },
         ]),
     }),
     Object.freeze({
@@ -531,13 +576,15 @@ function countMap(obj, keys, where, also = keys) {
 /**
  * The rssRule input of one lane (B-B3, D-B6): bandMB = median of the first min(GATE_N, post) post-warm-up
  * rss.p95MB values, lateMB = p95 of the last k = min(max(1, floor(post / 4)), RSS_BUF) of them (the ring keeps
- * the last RSS_BUF). An empty window is NaN (rss.mjs), which the rule fails closed. Cold: one copy per compute.
+ * the last RSS_BUF). An empty window is NaN (rss.mjs), which the rule fails closed. floorMB = compute's
+ * opts.rssFloorMB (the run floor Q, rssRunFloor), passed through unchecked: the rule fails closed on a bad one.
+ * Cold: one copy per compute.
  */
-function rssWindows(smoke, post, el) {
+function rssWindows(smoke, post, el, floorMB) {
     const k = Math.min(Math.max(1, Math.floor(post / 4)), RSS_BUF, el.lateCount);
     const late = new Float64Array(k);
     for (let j = 0; j < k; j++) late[j] = el.lateRing[(el.total - k + j) % el.n];
-    return { smoke, post, bandMB: bandMedian(el.early.subarray(0, Math.min(GATE_N, el.earlyCount))), lateMB: p95(late) };
+    return { smoke, post, bandMB: bandMedian(el.early.subarray(0, Math.min(GATE_N, el.earlyCount))), floorMB, lateMB: p95(late) };
 }
 
 /**
@@ -646,9 +693,14 @@ export class LaneGates {
         }
     }
 
-    /** Judge the lane. opts { smoke }. Returns the summary perLane entry plus causes and breach details. */
+    /**
+     * Judge the lane. opts { smoke, rssFloorMB }: rssFloorMB = the run floor Q (rssRunFloor over every run lane's
+     * LaneGates, computed once per summary); absent / NaN / null / negative FAILs an ACTIVE rss rule (fail closed).
+     * Returns the summary perLane entry plus causes and breach details.
+     */
     compute(opts) {
         const smoke = opts !== undefined && opts.smoke === true;
+        const rssFloorMB = opts !== undefined ? opts.rssFloorMB : undefined;
         const failureCounts = this.failures.toJSON();
         const performed = this.checks.toJSON();
         const skipped = this.skips.toJSON();
@@ -659,7 +711,7 @@ export class LaneGates {
         const gates = {
             'oracle': oracleRule({ failingWorlds: this.totals.get('failingWorlds'), failureCounts }),
             'heap': heapRule({ smoke, post: this.post, earlyMedian: this.heap.earlyMedian(), lateMedian: this.heap.lateMedian() }),
-            'rss': rssRule(rssWindows(smoke, this.post, this.rss)),
+            'rss': rssRule(rssWindows(smoke, this.post, this.rss, rssFloorMB)),
             'retention': retentionRule({ bad: this.bad, unmeasured: this.unmeasured }),
             'coverage': coverageRule({ smoke, required: this.required, counts: scenCounts }),
             'check-floor': checkFloorRule({ smoke, oracles: this.oracles, performed, worlds: this.totals.get('worlds'), events }),
@@ -697,7 +749,7 @@ export class LaneGates {
             failureCounts,
             scenarioMissing: gates.coverage.missing.map((m) => m.scenario),
             drift: { heap: { early: h.early === undefined ? null : h.early, late: h.late === undefined ? null : h.late, limit: h.limit === undefined ? null : h.limit, status: h.verdict },
-                rss: { band: rs.band === undefined ? null : rs.band, late: rs.late === undefined ? null : rs.late, limit: rs.limit === undefined ? null : rs.limit, status: rs.verdict } },
+                rss: { band: rs.band === undefined ? null : rs.band, floor: rs.floor === undefined ? null : rs.floor, late: rs.late === undefined ? null : rs.late, limit: rs.limit === undefined ? null : rs.limit, status: rs.verdict } },
             retention: { badBoundaries: this.bad, unmeasured: this.unmeasured },
             gates, causes, breaches,
         };

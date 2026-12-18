@@ -193,7 +193,8 @@ test('RssSampler: push after reset() recomputes max() / p95() from scratch (no s
 
 test('ASSERTION 1 rssRule: band 100 -> limit 191 (190.9 PASS, 191.1 FAIL, NaN fails closed, post 9 INCONCLUSIVE, smoke SMOKE)', () => {
     // pins the new rssRule export; limit = 100 x 1.75 + 16 = 191 by hand (RSS_RATIO 1.75, RSS_SLACK_MB 16 per the plan SPEC)
-    const run = (o) => rssRule(Object.assign({ smoke: false, post: 10, bandMB: 100, lateMB: 100 }, o));
+    // LEDGER #92: floorMB (the run floor Q) defaults to 100, which equals the default band, so the limit stays 191
+    const run = (o) => rssRule(Object.assign({ smoke: false, post: 10, bandMB: 100, floorMB: 100, lateMB: 100 }, o));
     assert.equal(run({ lateMB: 190.9 }).verdict, 'PASS');
     assert.equal(run({ lateMB: 191 }).verdict, 'PASS', 'late exactly at the limit passes (<=, not <)');
     const red = run({ lateMB: 191.1 });
@@ -201,7 +202,8 @@ test('ASSERTION 1 rssRule: band 100 -> limit 191 (190.9 PASS, 191.1 FAIL, NaN fa
     assert.equal(red.limit, 191);
     assert.equal(red.band, 100);
     assert.equal(red.late, 191.1);
-    assert.equal(red.detail, 'late=191.1MB > limit=191MB (band=100MB x 1.75 + 16)');
+    assert.equal(red.floor, 100);
+    assert.equal(red.detail, 'late=191.1MB > limit=191MB (max(band=100MB, floor=100MB) x 1.75 + 16)');
     assert.equal(run({ lateMB: NaN }).verdict, 'FAIL', 'NaN late');
     assert.equal(run({ bandMB: NaN }).verdict, 'FAIL', 'NaN band');
     const p9 = run({ post: 9, lateMB: 999 });
@@ -209,4 +211,7 @@ test('ASSERTION 1 rssRule: band 100 -> limit 191 (190.9 PASS, 191.1 FAIL, NaN fa
     assert.equal(p9.cause, 'post-cycles');
     assert.equal(p9.need, 10);
     assert.equal(run({ smoke: true, post: 2, lateMB: 999 }).verdict, 'SMOKE');
+    assert.equal(run({ post: 9, floorMB: NaN }).verdict, 'INCONCLUSIVE', 'the post check runs before the floor');
+    assert.equal(run({ smoke: true, floorMB: undefined }).verdict, 'SMOKE', 'smoke runs before the floor');
+    assert.equal(run({ floorMB: Infinity }).verdict, 'FAIL', 'an Infinity floor fails closed');
 });
