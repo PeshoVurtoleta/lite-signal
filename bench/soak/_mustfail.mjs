@@ -418,7 +418,7 @@ const RC_COV_ENV = Object.freeze({ SOAK_LANES: 'RECYCLE', SOAK_MUSTFAIL: 'cov-of
 // :1699 the flush loop's queued-effect delivery through the cached thunk (32-space indent; dropcall drops it).
 const A_SC_DROPCALL = '                                scheduler(node.schedulerThunk);  // reuse cached thunk\n';
 // :2381 the first-run thunk's gen + FLAG_EFFECT guard (20-space indent; wedge never runs, thunkgen drops the gen test).
-const A_SC_THUNK = '                    if (node.gen === gen && (node.flags & FLAG_EFFECT) !== 0) executeEffect(node);\n';
+const A_SC_THUNK = '                    if (node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n';
 // :2383 the first run handed to the scheduler (16-space indent; :1699 carries a comment, so this line is unique).
 const A_SC_SYNCRUN = '                scheduler(node.schedulerThunk);\n';
 // The tree SCHEDULER lane, every scenario on.
@@ -1033,12 +1033,12 @@ export const CONTROLS = deepFreeze([
     // wedge: the first-run thunk never runs its effect: O4 effect-dead.
     M('T-SC-wedge', 'tree', SC_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O4 lane=SCHEDULER sig=effect-dead known=none'],
-    }, { patches: [[A_SC_THUNK, '                    if (false && node.gen === gen && (node.flags & FLAG_EFFECT) !== 0) executeEffect(node);\n']] }),
+    }, { patches: [[A_SC_THUNK, '                    if (false && node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n']] }),
     // thunkgen: a stale first-run thunk (no gen test) runs the slot's recycled resident: O9 stale-thunk (FIFO / HOLD
     // worlds only; LIFO delivers the successor's thunk first, O17).
     M('T-SC-thunkgen', 'tree', SC_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O9 lane=SCHEDULER sig=stale-thunk known=none'],
-    }, { patches: [[A_SC_THUNK, '                    if ((node.flags & FLAG_EFFECT) !== 0) executeEffect(node);\n']] }),
+    }, { patches: [[A_SC_THUNK, '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n']] }),
     // syncrun: the first run executes synchronously instead of through the scheduler: O9 stale-thunk.
     M('T-SC-syncrun', 'tree', SC_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O9 lane=SCHEDULER sig=stale-thunk known=none'],

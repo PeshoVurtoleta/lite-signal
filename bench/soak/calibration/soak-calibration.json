@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "task": "SPEC-B-S1cd TASK 11 (burst 8 B6): soak calibration -- DEFAULT_OPS, SCEN_MIN(_SMOKE), CHECK_FLOOR(_SMOKE), TAINT_SKIP_MAX",
- "tool": "node bench/soak/calibration/calibrate.mjs --write .handoff/b260/a/calib/soak-calibration.new.json --import-throughput <the earlier timed run>",
+ "tool": "node bench/soak/calibration/calibrate.mjs --write bench/soak/calibration/soak-calibration.json --timed",
  "guard": "test/41-soak-config.test.mjs (B6 drift guard): config values == cut, every binding cell clears its constant, live smoke re-measure == kernels.<k>.smoke, live main.mjs probe fold == probe.fold",
  "cut": {
   "seed": 12648430,
@@ -374,116 +374,58 @@
   }
  },
  "provenance": {
-  "date": "2026-11-25T01:11:55.203Z",
-  "gitHead": "dfce8dafa8517e29ee15445128b969cbeabdf889",
+  "date": "2026-12-18T02:53:21.975Z",
+  "gitHead": "53c28ad1df6c3eae492e0912d9ec7d254b68f5c4",
   "gitDirty": [
-   " M .github/workflows/ci.yml",
-   " M .github/workflows/soak-nightly.yml",
    " M Signal.js",
+   " M bench/soak/_mustfail.mjs",
+   " M bench/soak/nearwrap.mjs",
    " M bench/soak/parity.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep1.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep2.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep3.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep4.json",
-   " M harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep5.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.rep1.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.rep2.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.rep3.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.rep4.json",
-   " M harness/VersionMatrix/baselines/1.3.0/creation-churn.rep5.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.rep1.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.rep2.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.rep3.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.rep4.json",
-   " M harness/VersionMatrix/baselines/1.3.0/deep-chain.rep5.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep1.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep2.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep3.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep4.json",
-   " M harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep5.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep1.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep2.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep3.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep4.json",
-   " M harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep5.json",
    " M test/100-soak-os.test.mjs",
+   " M test/118-hot-body-budget.test.mjs",
+   " M test/122-inlined-sets.test.mjs",
    " M test/45-soak-teeth.test.mjs",
-   " M test/47-ci-workflows.test.mjs",
+   " M test/48-soak-wrap.test.mjs",
+   " M test/51-version-zero-sentinel.test.mjs",
+   " M test/54-visit-anatomy.test.mjs",
+   " M test/63-lifecycle-boundary.test.mjs",
+   " M test/65-hot-body-pins.test.mjs",
    " M test/89-soak-scheduler.test.mjs",
-   "?? BRIEF.md",
-   "?? harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/broadcast-fanout.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/creation-churn.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/creation-churn.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/creation-churn.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/creation-churn.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/deep-chain.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/deep-chain.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/deep-chain.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/deep-chain.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/dynamic-dep-churn.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep1.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep2.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep3.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep4.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep5.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/effect-fanout.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep1.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep2.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep3.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep4.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep5.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/mux.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep6.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep7.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep8.json",
-   "?? harness/VersionMatrix/baselines/1.3.0/reactive-graph-mix.rep9.json",
-   "?? harness/VersionMatrix/baselines/1.5.2/",
-   "?? harness/VersionMatrix/baselines/_control-52ba98e9/",
-   "?? harness/VersionMatrix/baselines/candidate-1.6.0-24ac539-da5ddb86/"
+   " M test/fixtures/b228/instr.mjs",
+   " M test/fixtures/b228/stage.mjs",
+   " M test/fixtures/b232/mutants.mjs",
+   "?? test/139-flag-table.test.mjs",
+   "?? test/140-registry-var-pins.test.mjs",
+   "?? test/141-r1-anchors.test.mjs",
+   "?? test/fixtures/r1/"
   ],
-  "engineSha256": "29ce87f7743ae6304b4cfb0abc940d4dfcc7c9d713d3ec405c5dc91271be0533",
+  "engineSha256": "1ba7a831190a05973937189e01f228882a6869f11bfb515f8952646a155d6f8a",
   "engineNote": "sha256 of <root>/Signal.js (the tree kernel), equal at launch, at the end and in kernels.tree.files (--write dies otherwise): the engine actually cut, also on a dirty tree",
   "node": "v26.8.2",
   "v8": "14.6.202.34-node.28",
   "cpu": "Apple M4 Pro",
-  "host": "Mac",
+  "host": "MacBook-Pro.local",
   "loadavgBefore": [
-   3.35,
-   10.67,
-   15.89
+   2.14,
+   3.99,
+   3.51
   ],
-  "loadavgAfterTimed": null,
-  "loadavgAfterTimedNote": "null: untimed run, no timed phase (the imported timed run is throughputRun)",
+  "loadavgAfterTimed": [
+   1.78,
+   1.86,
+   2.39
+  ],
   "loadavgAfter": [
-   6.71,
-   6.05,
-   8.17
+   6.8,
+   4.51,
+   3.46
   ],
   "busyNodeBefore": [],
   "busyNodeRule": "other node processes (not this process or its node launcher chain, e.g. the quiet-lock wrapper) >= 10% CPU at launch, as pid pcpu command; [] = none, null = ps failed",
-  "seconds": 2001,
-  "cutSeconds": 1180,
+  "seconds": 1491,
+  "cutSeconds": 767,
   "secondsClock": "wall clock (Date.now), whole seconds: seconds = --write entry to the evidence write (every step; the origin of the \"(N s)\" log stamps); cutSeconds = step 1, the cut (the only timed phase under --timed)",
-  "timing": "PENDING (untimed run; throughput decides no gate)",
+  "timing": "timed under quiet-lock, sequential children, one kernel at a time (REPORTED tier; decides no gate)",
   "pinnedSha256": {
    "bench/soak/gen.mjs": "9ce4d2a7eb9294a899a867938dfbefc4a6c10b4704605cc407391a8806b3315a",
    "bench/soak/exec.mjs": "1dd5b1c281507adad99bee43c96f69e85e572049a4167e41f14194286b37d2ce",
@@ -1792,12 +1734,114 @@
     }
    },
    "throughput": {
-    "GRAPH": "PENDING",
-    "BATCH": "PENDING",
-    "ERROR": "PENDING",
-    "NEST": "PENDING",
-    "HOOK": "PENDING",
-    "SCHEDULER": "PENDING"
+    "GRAPH": {
+     "opsPerSecPerCycle": [
+      14157,
+      14196,
+      14035,
+      14374,
+      13398,
+      13776,
+      14133,
+      13931,
+      13932,
+      13608,
+      13810
+     ],
+     "min": 13398,
+     "median": 13932,
+     "max": 14374
+    },
+    "BATCH": {
+     "opsPerSecPerCycle": [
+      47634,
+      48351,
+      48703,
+      47770,
+      47827,
+      47402,
+      48358,
+      48304,
+      47869,
+      47942,
+      47528
+     ],
+     "min": 47402,
+     "median": 47869,
+     "max": 48703
+    },
+    "ERROR": {
+     "opsPerSecPerCycle": [
+      46266,
+      47257,
+      46512,
+      46588,
+      47567,
+      47169,
+      46859,
+      48084,
+      47087,
+      47543,
+      46827
+     ],
+     "min": 46266,
+     "median": 47087,
+     "max": 48084
+    },
+    "NEST": {
+     "opsPerSecPerCycle": [
+      25991,
+      33494,
+      35824,
+      35831,
+      35881,
+      36007,
+      35690,
+      35961,
+      35791,
+      35665,
+      35750
+     ],
+     "min": 25991,
+     "median": 35791,
+     "max": 36007
+    },
+    "HOOK": {
+     "opsPerSecPerCycle": [
+      37874,
+      38439,
+      37715,
+      38046,
+      38648,
+      38372,
+      39038,
+      37289,
+      39009,
+      37693,
+      37511
+     ],
+     "min": 37289,
+     "median": 38046,
+     "max": 39038
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      192410,
+      225763,
+      226836,
+      227556,
+      227608,
+      223998,
+      226836,
+      229168,
+      227350,
+      225865,
+      227298
+     ],
+     "min": 192410,
+     "median": 226836,
+     "max": 229168
+    }
    }
   },
   "lite-1.5.2": {
@@ -2356,11 +2400,96 @@
     }
    },
    "throughput": {
-    "GRAPH": "PENDING",
-    "BATCH": "PENDING",
-    "ERROR": "PENDING",
-    "NEST": "PENDING",
-    "SCHEDULER": "PENDING"
+    "GRAPH": {
+     "opsPerSecPerCycle": [
+      13656,
+      13866,
+      13899,
+      14139,
+      13502,
+      13603,
+      13954,
+      13890,
+      13869,
+      13565,
+      13766
+     ],
+     "min": 13502,
+     "median": 13866,
+     "max": 14139
+    },
+    "BATCH": {
+     "opsPerSecPerCycle": [
+      19364,
+      20810,
+      21013,
+      20872,
+      20794,
+      20900,
+      20808,
+      21044,
+      20864,
+      21056,
+      20935
+     ],
+     "min": 19364,
+     "median": 20872,
+     "max": 21056
+    },
+    "ERROR": {
+     "opsPerSecPerCycle": [
+      48686,
+      66292,
+      67022,
+      67548,
+      67408,
+      67407,
+      67290,
+      67174,
+      66985,
+      67607,
+      67283
+     ],
+     "min": 48686,
+     "median": 67283,
+     "max": 67607
+    },
+    "NEST": {
+     "opsPerSecPerCycle": [
+      32266,
+      35258,
+      35325,
+      35401,
+      35215,
+      35488,
+      35298,
+      35365,
+      34099,
+      34784,
+      34916
+     ],
+     "min": 32266,
+     "median": 35258,
+     "max": 35488
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      195143,
+      229221,
+      228385,
+      232677,
+      231549,
+      231016,
+      232031,
+      231978,
+      231176,
+      233599,
+      232570
+     ],
+     "min": 195143,
+     "median": 231549,
+     "max": 233599
+    }
    }
   },
   "tree": {
@@ -2369,7 +2498,7 @@
    "files": [
     {
      "path": "Signal.js",
-     "sha256": "29ce87f7743ae6304b4cfb0abc940d4dfcc7c9d713d3ec405c5dc91271be0533"
+     "sha256": "1ba7a831190a05973937189e01f228882a6869f11bfb515f8952646a155d6f8a"
     },
     {
      "path": "Watch.js",
@@ -3691,17 +3820,204 @@
     }
    },
    "throughput": {
-    "NEST": "PENDING",
-    "WIE": "PENDING",
-    "HOOK": "PENDING",
-    "LIFECYCLE": "PENDING",
-    "OWNER": "PENDING",
-    "RECYCLE": "PENDING",
-    "SCHEDULER": "PENDING",
-    "REGISTRY": "PENDING",
-    "CAPACITY": "PENDING",
-    "BOX": "PENDING",
-    "SNAPSHOT": "PENDING"
+    "NEST": {
+     "opsPerSecPerCycle": [
+      48168,
+      48963,
+      50455,
+      49639,
+      49472,
+      49720,
+      49953,
+      49411,
+      49777,
+      50052,
+      49787
+     ],
+     "min": 48168,
+     "median": 49720,
+     "max": 50455
+    },
+    "WIE": {
+     "opsPerSecPerCycle": [
+      10665,
+      10336,
+      10223,
+      10424,
+      10766,
+      10201,
+      10391,
+      10290,
+      10734,
+      10476,
+      10483
+     ],
+     "min": 10201,
+     "median": 10424,
+     "max": 10766
+    },
+    "HOOK": {
+     "opsPerSecPerCycle": [
+      38026,
+      38205,
+      37443,
+      37836,
+      38518,
+      38281,
+      38752,
+      37257,
+      39008,
+      37669,
+      37501
+     ],
+     "min": 37257,
+     "median": 38026,
+     "max": 39008
+    },
+    "LIFECYCLE": {
+     "opsPerSecPerCycle": [
+      29155,
+      29941,
+      29740,
+      30073,
+      30160,
+      30322,
+      29809,
+      28955,
+      29435,
+      29321,
+      29549
+     ],
+     "min": 28955,
+     "median": 29740,
+     "max": 30322
+    },
+    "OWNER": {
+     "opsPerSecPerCycle": [
+      70207,
+      71332,
+      71190,
+      71175,
+      71226,
+      71104,
+      70888,
+      71170,
+      71180,
+      70843,
+      71592
+     ],
+     "min": 70207,
+     "median": 71175,
+     "max": 71592
+    },
+    "RECYCLE": {
+     "opsPerSecPerCycle": [
+      271982,
+      283787,
+      283065,
+      285081,
+      272649,
+      279038,
+      282665,
+      279818,
+      282665,
+      281551,
+      279662
+     ],
+     "min": 271982,
+     "median": 281551,
+     "max": 285081
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      187202,
+      194802,
+      196674,
+      196790,
+      196327,
+      194915,
+      194915,
+      194688,
+      195333,
+      195333,
+      195295
+     ],
+     "min": 187202,
+     "median": 195295,
+     "max": 196790
+    },
+    "REGISTRY": {
+     "opsPerSecPerCycle": [
+      174080,
+      180867,
+      180486,
+      183454,
+      180668,
+      181270,
+      183229,
+      179918,
+      188322,
+      183060,
+      183468
+     ],
+     "min": 174080,
+     "median": 181270,
+     "max": 188322
+    },
+    "CAPACITY": {
+     "opsPerSecPerCycle": [
+      125284,
+      129700,
+      128613,
+      126303,
+      125167,
+      124671,
+      128810,
+      124969,
+      129341,
+      125079,
+      132783
+     ],
+     "min": 124671,
+     "median": 126303,
+     "max": 132783
+    },
+    "BOX": {
+     "opsPerSecPerCycle": [
+      9712,
+      11024,
+      10982,
+      10412,
+      10540,
+      11088,
+      10806,
+      10141,
+      10633,
+      9878,
+      9315
+     ],
+     "min": 9315,
+     "median": 10540,
+     "max": 11088
+    },
+    "SNAPSHOT": {
+     "opsPerSecPerCycle": [
+      21928,
+      22215,
+      22446,
+      22656,
+      22699,
+      22507,
+      22200,
+      21565,
+      22437,
+      22234,
+      22045
+     ],
+     "min": 21565,
+     "median": 22234,
+     "max": 22699
+    }
    }
   }
  },
@@ -11014,431 +11330,6 @@
      }
     }
    ]
-  }
- },
- "throughputRun": {
-  "note": "REPORTED tier, decides no gate: an earlier timed run of the same child loop (same seed / cycles / ops), held under quiet-lock; its counts were identical to kernels.*",
-  "date": "2026-11-08T02:39:35.443Z",
-  "gitHead": "b71c2c893c4965e0681772747cdf7b46da298770",
-  "engineSha256": "e26168ce8a0053e55e9770c1d95528096a45da4db24b40e7fa602fa0a3bada41",
-  "node": "v26.8.2",
-  "cpu": "Apple M4 Pro",
-  "loadavgBefore": [
-   2.04,
-   3.39,
-   6.01
-  ],
-  "loadavgAfter": [
-   6.29,
-   5,
-   4.85
-  ],
-  "busyNodeBefore": [],
-  "seconds": 1564,
-  "timing": "timed under quiet-lock, sequential children, one kernel at a time (REPORTED tier; decides no gate)",
-  "perKernel": {
-   "headpatched": {
-    "GRAPH": {
-     "opsPerSecPerCycle": [
-      13171,
-      13161,
-      13022,
-      13289,
-      12583,
-      12613,
-      13197,
-      13017,
-      12933,
-      12606,
-      12692
-     ],
-     "min": 12583,
-     "median": 13017,
-     "max": 13289
-    },
-    "BATCH": {
-     "opsPerSecPerCycle": [
-      44873,
-      45652,
-      46220,
-      45126,
-      45020,
-      45356,
-      47130,
-      46733,
-      46201,
-      46637,
-      46639
-     ],
-     "min": 44873,
-     "median": 46201,
-     "max": 47130
-    },
-    "ERROR": {
-     "opsPerSecPerCycle": [
-      43496,
-      44153,
-      44203,
-      45596,
-      46538,
-      47330,
-      47104,
-      48412,
-      46683,
-      47685,
-      46821
-     ],
-     "min": 43496,
-     "median": 46683,
-     "max": 48412
-    },
-    "NEST": {
-     "opsPerSecPerCycle": [
-      30966,
-      33257,
-      33529,
-      33590,
-      33108,
-      33249,
-      32747,
-      33324,
-      33121,
-      33267,
-      32920
-     ],
-     "min": 30966,
-     "median": 33249,
-     "max": 33590
-    },
-    "HOOK": {
-     "opsPerSecPerCycle": [
-      36072,
-      36699,
-      36142,
-      36279,
-      36662,
-      36949,
-      37134,
-      35989,
-      37892,
-      36563,
-      36281
-     ],
-     "min": 35989,
-     "median": 36563,
-     "max": 37892
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      184413,
-      214879,
-      214833,
-      223052,
-      219152,
-      216269,
-      218865,
-      218389,
-      214374,
-      218865,
-      221867
-     ],
-     "min": 184413,
-     "median": 218389,
-     "max": 223052
-    }
-   },
-   "lite-1.5.2": {
-    "GRAPH": {
-     "opsPerSecPerCycle": [
-      12929,
-      13164,
-      13220,
-      13558,
-      12646,
-      12752,
-      13306,
-      13113,
-      13101,
-      12865,
-      13196
-     ],
-     "min": 12646,
-     "median": 13113,
-     "max": 13558
-    },
-    "BATCH": {
-     "opsPerSecPerCycle": [
-      18355,
-      19857,
-      20131,
-      19946,
-      19816,
-      19976,
-      19941,
-      20011,
-      19786,
-      20025,
-      19833
-     ],
-     "min": 18355,
-     "median": 19941,
-     "max": 20131
-    },
-    "ERROR": {
-     "opsPerSecPerCycle": [
-      45958,
-      44402,
-      61550,
-      63520,
-      64559,
-      65002,
-      64102,
-      64485,
-      64081,
-      62031,
-      62897
-     ],
-     "min": 44402,
-     "median": 63520,
-     "max": 65002
-    },
-    "NEST": {
-     "opsPerSecPerCycle": [
-      29204,
-      31292,
-      30871,
-      32147,
-      32728,
-      33190,
-      32772,
-      32776,
-      32494,
-      32569,
-      27153
-     ],
-     "min": 27153,
-     "median": 32494,
-     "max": 33190
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      120780,
-      171162,
-      173833,
-      198976,
-      196097,
-      201860,
-      199928,
-      202471,
-      209449,
-      208925,
-      208795
-     ],
-     "min": 120780,
-     "median": 199928,
-     "max": 209449
-    }
-   },
-   "tree": {
-    "NEST": {
-     "opsPerSecPerCycle": [
-      43416,
-      44532,
-      45718,
-      45938,
-      46705,
-      46917,
-      47178,
-      46769,
-      46684,
-      47209,
-      47120
-     ],
-     "min": 43416,
-     "median": 46705,
-     "max": 47209
-    },
-    "WIE": {
-     "opsPerSecPerCycle": [
-      9897,
-      9630,
-      9287,
-      9658,
-      10064,
-      9332,
-      9774,
-      9790,
-      10198,
-      9974,
-      10041
-     ],
-     "min": 9287,
-     "median": 9790,
-     "max": 10198
-    },
-    "HOOK": {
-     "opsPerSecPerCycle": [
-      36266,
-      36305,
-      35678,
-      35973,
-      36753,
-      36521,
-      37043,
-      35318,
-      37176,
-      35333,
-      35487
-     ],
-     "min": 35318,
-     "median": 36266,
-     "max": 37176
-    },
-    "LIFECYCLE": {
-     "opsPerSecPerCycle": [
-      27560,
-      28104,
-      28162,
-      28437,
-      27799,
-      27669,
-      27825,
-      26628,
-      27315,
-      26363,
-      27034
-     ],
-     "min": 26363,
-     "median": 27669,
-     "max": 28437
-    },
-    "OWNER": {
-     "opsPerSecPerCycle": [
-      66389,
-      68082,
-      65286,
-      67659,
-      69002,
-      67810,
-      68422,
-      67486,
-      66797,
-      66438,
-      67390
-     ],
-     "min": 65286,
-     "median": 67486,
-     "max": 69002
-    },
-    "RECYCLE": {
-     "opsPerSecPerCycle": [
-      256895,
-      264713,
-      242980,
-      268622,
-      273619,
-      269782,
-      272649,
-      264573,
-      267402,
-      264713,
-      269128
-     ],
-     "min": 242980,
-     "median": 267402,
-     "max": 273619
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      176184,
-      186679,
-      184549,
-      185162,
-      184617,
-      182967,
-      186263,
-      186749,
-      184515,
-      184651,
-      184210
-     ],
-     "min": 176184,
-     "median": 184617,
-     "max": 186749
-    },
-    "REGISTRY": {
-     "opsPerSecPerCycle": [
-      164466,
-      171004,
-      171273,
-      169937,
-      171437,
-      170634,
-      172251,
-      169610,
-      170234,
-      167838,
-      170003
-     ],
-     "min": 164466,
-     "median": 170234,
-     "max": 172251
-    },
-    "CAPACITY": {
-     "opsPerSecPerCycle": [
-      118299,
-      121859,
-      119331,
-      120845,
-      118404,
-      117244,
-      119887,
-      118548,
-      121291,
-      118450,
-      124129
-     ],
-     "min": 117244,
-     "median": 119331,
-     "max": 124129
-    },
-    "BOX": {
-     "opsPerSecPerCycle": [
-      9158,
-      10369,
-      10424,
-      9936,
-      10051,
-      10606,
-      10348,
-      9691,
-      10127,
-      9227,
-      8839
-     ],
-     "min": 8839,
-     "median": 10051,
-     "max": 10606
-    },
-    "SNAPSHOT": {
-     "opsPerSecPerCycle": [
-      20453,
-      20640,
-      21061,
-      21212,
-      21526,
-      21513,
-      21205,
-      20542,
-      21451,
-      21380,
-      21012
-     ],
-     "min": 20453,
-     "median": 21205,
-     "max": 21526
-    }
-   }
   }
  }
 }

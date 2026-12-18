@@ -114,9 +114,9 @@ function mk(text, watch) {
 }
 
 function restOf(text, k) {
-    const from = 'let globalVersion = ' + (-k) + ';';
+    const from = 'var globalVersion = ' + (-k) + ';';
     assert.equal(occurrences(text, from), 1, 'globalVersion initializer not rewritten exactly once');
-    return text.replace(from, 'let globalVersion = 1;');
+    return text.replace(from, 'var globalVersion = 1;');
 }
 async function zeroRows(src, watch, k, tag) {
     const full = derive(src, { phase: 'zero', k }).text;

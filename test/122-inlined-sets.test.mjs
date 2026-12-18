@@ -5,6 +5,8 @@
  * 1004 cap). Census: .handoff/b215/inlined-sets/census.txt (node v26.8.2, untimed, 3/3 identical): after b5289277 == before da5ddb86 in every mode.
  * Re-census b229 (U5 B2, .handoff/b228/u5b2/census-coded.txt, node v26.8.2, untimed, 3/3 identical) on 84068786 (the F-b224-1 pinned-slot fix): every
  * multiset, refusal reason and the Maglev line unchanged; read.set's existing opt code grew 636 -> 650, so READSET_EXISTING and the cap moved.
+ * r1 B-P2 2026-12-18: re-cut on 1ba7a831 (var / FLAG literals; .handoff/r1-var-flag/p/pinkey/logs/census-LT-*.txt, node v26.8.2, untimed, 3/3 identical):
+ * every multiset and refusal reason unchanged; read.set offered at 267 + 579 = 846, x1.2 = 1015.2 -> CAP 1015; Maglev read size (106) -> (102).
  * Flags: --no-concurrent-recompilation --single-threaded, NODE_OPTIONS stripped. Under these flags read.set gets its own TurboFan code before the hot
  * function compiles, so the hot function is offered read.set at 279 + 650 (its existing opt code's inlined bytes) = 929, x1.2 = 1114.8, truncated to
  * 1114 > 920: refused (b5289277: 279 + 636 = 915, cap 1098).
@@ -43,11 +45,12 @@ const PIN = {
     setTwo: { inl: { "flushEffects -> read.set": 1, "markDownstream -> read.set": 1 }, ref: {}, hot: "hotSet2", sites: 2 },
     reads6: { inl: { "read -> hotReads6": 8 }, ref: { "refreshComputed : exceeds bytecode limit": 4 } },   // 2 compiles of hotReads6 x 4
 };
-const READSET_SIZE = 279, READSET_EXISTING = 650;                 // the refused read.set candidate in the hot function (84068786; 279 / 636 on b5289277)
+const READSET_SIZE = 267, READSET_EXISTING = 579;                 // the refused read.set candidate in the hot function (1ba7a831; 279 / 650 on 84068786, 279 / 636 on b5289277)
 // 1114: V8 reserve_inline_budget_scale_factor 1.2 x 929 = 1114.8, truncated. Measured b229 (census-coded.txt, caps 1112..1117 x3): read.set -> hotSet
 // absent at 1112 / 1113, present at 1114..1117, so V8 truncates (rounding up would give 1115). b5289277's 1.2 x 915 = 1098 was integral and proved neither.
+// r1 B-P2 2026-12-18 on 1ba7a831: 267 / 579, 1.2 x 846 = 1015.2; sweep 1013..1018 x3: absent at 1013 / 1014, present at 1015..1018 (rules out rounding up; truncation proved by b229 at 1114.8).
 const CAP = Math.trunc(1.2 * (READSET_SIZE + READSET_EXISTING));
-const MAGLEV_READ = ["cannot inline {<SharedFunctionInfo read>}: big function, size (106) >= max-size (100)"];
+const MAGLEV_READ = ["cannot inline {<SharedFunctionInfo read>}: big function, size (102) >= max-size (100)"];
 
 function stage(buildPath) {
     const dir = mkdtempSync(join(tmpdir(), "b215-g2-inl-"));
@@ -128,7 +131,7 @@ describe("b215 G2 inlined sets (A-b220-5, deterministic flags, sequential)", () 
         const g = once("live/reads6", () => tf(LIVE, "reads6"));
         gate(t, "reads6 set", matchesSet(g, "reads6"), JSON.stringify(g.inl) + " refused " + JSON.stringify(g.ref));
     });
-    it("[PIN] engine Maglev (sigReads10): the signal read is refused, big function, size (106) >= max-size (100); never inlined", (t) => {
+    it("[PIN] engine Maglev (sigReads10): the signal read is refused, big function, size (102) >= max-size (100); never inlined", (t) => {
         const lines = once("live/mg", () => mgRead(LIVE));
         gate(t, "Maglev read", matchesMaglev(lines), lines.length + " decision line(s): " + JSON.stringify([...new Set(lines)]));
     });
@@ -152,7 +155,7 @@ describe("b215 G2 inlined sets (A-b220-5, deterministic flags, sequential)", () 
         const hi = tf(LIVE, "setLoop", ["--max-inlined-bytecode-size-cumulative=" + CAP]);
         const nlo = lo.inl["read.set -> hotSet"] || 0, nhi = hi.inl["read.set -> hotSet"] || 0;
         if (!PINNED) { console.log("# REPORTED cap " + (CAP - 1) + ":" + nlo + " " + CAP + ":" + nhi); return t.skip("REPORTED on " + process.version); }
-        assert.equal(CAP, 1114);
+        assert.equal(CAP, 1015);
         assert.equal(nlo, 0, "read.set inlined into hotSet below the cap");
         assert.equal(nhi, 1, "read.set not inlined into hotSet at the cap");
         assert.ok(hi.budgets.some(([, c]) => c === CAP), "the raised cap was not in effect");

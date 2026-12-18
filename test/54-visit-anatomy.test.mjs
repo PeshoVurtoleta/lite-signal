@@ -422,7 +422,7 @@ test("TMPDIR is honoured: a non-existent TMPDIR makes the tool fail non-zero and
 test("hang diagnostic self-test (b129 must-fail row a): planted busy-JS hang and async stall are SIGKILLed with a report naming the hang",
     { skip: !(Number(process.versions.node.split(".")[0]) >= 22) && typeof WebSocket !== "function" && `no global WebSocket on ${process.version} (the inspector fallback needs it)` }, async () => {
         const SPIN = "function requirePositiveInt(v, name) {\n";
-        const STALL = "let defaultRegistry = createRegistry();\n";
+        const STALL = "var defaultRegistry = createRegistry();\n";
         assert.equal(LIVE.split(SPIN).length - 1, 1, "SPIN anchor occurs exactly once");
         assert.equal(LIVE.split(STALL).length - 1, 1, "STALL anchor occurs exactly once");
         const spinSrc = LIVE.replace(SPIN, () => SPIN + "    for (const e = Date.now() + 60000; Date.now() < e;) { /* b129 planted busy-JS hang, bounded: never orphans */ }\n");

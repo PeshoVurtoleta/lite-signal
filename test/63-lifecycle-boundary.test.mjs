@@ -13,14 +13,14 @@ import { join, dirname } from 'node:path';
 
 const KPATH = process.env.LITE_SIGNAL_KERNEL ?? new URL('../Signal.js', import.meta.url).pathname;
 const LC_ANCHOR = '    function stats() {\n        return {\n';
-const LC_DECL = '    let lifecycleCount = 0 | 0;\n';
+const LC_DECL = '    var lifecycleCount = 0 | 0;\n';
 const SRC = readFileSync(KPATH, 'utf8');
 const dirs = [];
 async function load(start) {
     assert.equal(SRC.split(LC_ANCHOR).length, 2, 'stats() anchor must occur exactly once');
     assert.equal(SRC.split(LC_DECL).length, 2, 'lifecycleCount decl must occur exactly once');
     let s = SRC.replace(LC_ANCHOR, () => LC_ANCHOR + '            lifecycleCount: lifecycleCount,\n');
-    if (start !== undefined) s = s.replace(LC_DECL, () => '    let lifecycleCount = (' + start + ') | 0;\n');
+    if (start !== undefined) s = s.replace(LC_DECL, () => '    var lifecycleCount = (' + start + ') | 0;\n');
     const dir = mkdtempSync(join(tmpdir(), 'lite63-')); dirs.push(dir);
     writeFileSync(join(dir, 'Signal.js'), s);
     copyFileSync(join(dirname(KPATH), 'Watch.js'), join(dir, 'Watch.js'));

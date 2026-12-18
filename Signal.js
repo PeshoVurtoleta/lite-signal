@@ -568,10 +568,10 @@ function restorePrescan(nodes, fnsById) {
             fns[i] = fn;
             if (kc !== RESTORE_K_EFFECT && cl) {
                 clean[i] = 1;
-                if ((fl & FLAG_HAS_ERROR) !== 0) hasErr[i] = 1;
+                if ((fl & 16 /* FLAG_HAS_ERROR */) !== 0) hasErr[i] = 1;
             } else if (kc !== RESTORE_K_EFFECT && v !== 0) {
                 seed[i] = 1;   // D-I2 / D-L: dirty, evaluated (version 0 = never): seed value + version + stamps + error bit
-                if ((fl & FLAG_HAS_ERROR) !== 0) hasErr[i] = 1;
+                if ((fl & 16 /* FLAG_HAS_ERROR */) !== 0) hasErr[i] = 1;
             }
         }
         values[i] = rec.value;
@@ -718,8 +718,8 @@ export function createRegistry(config) {
     }
     // --- end 1.4.5 backport.
 
-    let currentNodesCapacity = (config !== undefined && config.maxNodes !== undefined) ? config.maxNodes : 1024;
-    let currentLinkCapacity = (config !== undefined && config.maxLinks !== undefined) ? config.maxLinks : currentNodesCapacity * 4;
+    var currentNodesCapacity = (config !== undefined && config.maxNodes !== undefined) ? config.maxNodes : 1024;
+    var currentLinkCapacity = (config !== undefined && config.maxLinks !== undefined) ? config.maxLinks : currentNodesCapacity * 4;
     const policy = (config !== undefined && config.onCapacityExceeded !== undefined) ? config.onCapacityExceeded : "throw";
     const maxFlushPasses = (config !== undefined && config.maxFlushPasses !== undefined) ? config.maxFlushPasses : 100;
     const maxLinkLimit = currentLinkCapacity * 16;
@@ -745,9 +745,9 @@ export function createRegistry(config) {
         );
     }
     const nodePool = [];
-    let freeNodeHead = null;
+    var freeNodeHead = null;
     const linkPool = [];
-    let freeLinkHead = null;
+    var freeLinkHead = null;
     if (prealloc === "eager") {
         for (let i = 0; i < currentNodesCapacity; i++) nodePool[i] = new ReactiveNode();
         freeNodeHead = nodePool[0];
@@ -757,33 +757,33 @@ export function createRegistry(config) {
         for (let i = 0; i < currentLinkCapacity - 1; i++) linkPool[i].nextFree = linkPool[i + 1];
     }
 
-    let activeNodes = 0;
-    let activeLinks = 0;
-    let statSignals = 0;
-    let statComputeds = 0;
-    let statEffects = 0;
+    var activeNodes = 0;
+    var activeLinks = 0;
+    var statSignals = 0;
+    var statComputeds = 0;
+    var statEffects = 0;
     // 1.4: cumulative lifecycle counters for churn-rate observability (lite-devtools
     // / lite-studio derive allocationRate, poolReuseRate, avg node lifetime from these).
     // Monotonic across the registry's life; zeroed only by destroy() (reset() keeps them and
     // adds its disposals to totalDisposals: C-RESET D-1). Three integer
     // bumps at existing chokepoints -- no new node fields, no hot-path cost.
-    let statTotalAllocations = 0;   // bumped on every createNode (pool pop OR fresh build)
-    let statTotalDisposals = 0;     // bumped on every disposeNode
-    let statPoolGrowths = 0;        // bumped when a node/link chunk pushes capacity past its ledger
+    var statTotalAllocations = 0;   // bumped on every createNode (pool pop OR fresh build)
+    var statTotalDisposals = 0;     // bumped on every disposeNode
+    var statPoolGrowths = 0;        // bumped when a node/link chunk pushes capacity past its ledger
 
     const effectQueueA = [];
     const effectQueueB = [];
-    let activeQueue = effectQueueA;
-    let activeQueueLen = 0;
-    let isQueueA = true;
+    var activeQueue = effectQueueA;
+    var activeQueueLen = 0;
+    var isQueueA = true;
 
     // 0 is reserved for "unset" (evalVersion / markEpoch stamps): the read.set / boxSet bumps skip it via `|| 1` (F29).
-    let globalVersion = 1;
-    let batchEpoch = 1;
-    let currentObserver = null;           // tracking context: whose reads link deps
-    let currentOwner = null;              // lifecycle context: who owns nodes created now
-    let activeObserverCurrentDep = null;
-    let batchDepth = 0;
+    var globalVersion = 1;
+    var batchEpoch = 1;
+    var currentObserver = null;           // tracking context: whose reads link deps
+    var currentOwner = null;              // lifecycle context: who owns nodes created now
+    var activeObserverCurrentDep = null;
+    var batchDepth = 0;
     // A1 cursor-repair log (F15; b215 shape A, LEDGER #20 / #33): each frame (executeEffect /
     // refreshComputed / severStale) saves the outer re-tracking cursor in a LOCAL (savedCur) on
     // entry and restores it on exit, so the common path writes no memory per frame. While
@@ -808,24 +808,24 @@ export function createRegistry(config) {
     // added here would shift every later context slot).
     const fixLog = [];
     for (let i = 0; i < 48; i++) fixLog.push(null);
-    let cursorDepth = 0;
+    var cursorDepth = 0;
     // A1.8 (S2): slots of nodes disposed while RUNNING (FLAG_COMPUTING). A suspended frame
     // may still hold such a node as its saved observer/owner; recycling the slot before
     // every frame has unwound would re-seat a stranger. F15 as amended by F-b224-1: released into
     // the free list at the node's own frame / cleanup-arm exit (unpinOwn), when the last scope owning it closes
     // (via scopePinHead), or at depth 0 when no arm or scope is open (releasePinned).
-    let pinnedHead = null;
+    var pinnedHead = null;
     // D-b183-3 (Q-E1-1): the owners of the runWithOwner scopes open right now, innermost last. Such an
     // owner is usually idle, so without a pin its slot goes to the free list at dispose and a frame
     // that saved it restores a recycled node. disposeNode pins it (scopeOwned -> scopePinHead, SG2);
     // unpinScope releases it when the last scope owning it closes, releasePinned only at scopeDepth === 0. Pushed and popped only by runWithOwner; each slot is nulled on pop.
     // Smi (bounded by the JS stack).
     const scopeOwners = [];
-    let scopeDepth = 0;
+    var scopeDepth = 0;
 
     // -- Node identity + observer-lifecycle introspection (ported from 1.1.5) --
-    let nodeSeq = 1 | 0;
-    let lifecycleCount = 0 | 0;
+    var nodeSeq = 1 | 0;
+    var lifecycleCount = 0 | 0;
     const lifecycleMap = new WeakMap();
     // A5a (F7 / DIV-D3): lifecycleMap maps node -> entry {head, tail}, a FIFO list of independent
     // registrations reg {onConnect, onDisconnect, phase, live, prev, next}. A fire walks the list and
@@ -910,10 +910,10 @@ export function createRegistry(config) {
         lifecycleMap.delete(node);
         lifecycleCount = (lifecycleCount - 1) | 0;
     }
-    let isFlushing = false;
+    var isFlushing = false;
 
     const flushErrorBuffer = [];
-    let flushErrorCount = 0;
+    var flushErrorCount = 0;
 
     // === L1 * GRAPH TOPOLOGY ======================================
     // Owns the ReactiveLink pool and the dep/sub lists. Pure edge mechanics:
@@ -948,15 +948,15 @@ export function createRegistry(config) {
     // when present (opcode + two int args). Enables push-based devtools (watchGraph) and the
     // recompute profiler. Opcodes: 1 node-create, 2 node-dispose, 3 link-add,
     // 4 link-remove, 5 recompute.
-    let mutationHook = null;
+    var mutationHook = null;
     // D-B2 (1.6.0): listeners currently running. Only the wrapper below touches it, so it
     // exists only while a listener is registered; snapshot() refuses while it is > 0. Smi
     // (bounded by the JS stack). Fire points are unchanged: they call the wrapper.
-    let hookDepth = 0;
+    var hookDepth = 0;
     // A5b / DIV-F9 (1.6.0): registration stack, newest on top. Entry = {w, below, above, live};
     // off() unlinks its own entry in any order (a dead entry never comes back) and, when it
     // was the top, re-points mutationHook at the next live entry below. Cold path only.
-    let hookTop = null;
+    var hookTop = null;
     function onGraphMutation(fn) {
         if (fn !== null && typeof fn !== "function") throw new TypeError("onGraphMutation: listener must be a function or null");
         const w = fn === null ? null : (op, a, b) => {
@@ -1174,22 +1174,22 @@ export function createRegistry(config) {
         activeObserverCurrentDep = stale;
         currentObserver = node;
         currentOwner = node;
-        node.flags |= FLAG_COMPUTING;
+        node.flags |= 8 /* FLAG_COMPUTING */;
         let ok = false;
         try {
             severTail(node);
             ok = true;
         } finally {
-            if (node.gen === g) node.flags &= ~FLAG_COMPUTING;
+            if (node.gen === g) node.flags &= ~8 /* FLAG_COMPUTING */;
             currentObserver = po;
             currentOwner = pw;
             cursorDepth = d;
             activeObserverCurrentDep = fixLen === 0 ? savedCur : (d === 0 ? (fixLen = 0, null) : (activeObserverCurrentDep = null, fixCursor(savedCur, d)));
             if (!ok) {
                 if (node.gen === g) {
-                    if ((node.flags & FLAG_STALE_READ) !== 0) {
-                        if ((node.flags & FLAG_EFFECT) !== 0) requeueStaleEffect(node);
-                        else { node.flags &= ~FLAG_STALE_READ; stampFarFloor(node); }
+                    if ((node.flags & 64 /* FLAG_STALE_READ */) !== 0) {
+                        if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) requeueStaleEffect(node);
+                        else { node.flags &= ~64 /* FLAG_STALE_READ */; stampFarFloor(node); }
                     }
                 } else unpinOwn(node);   // R7a (F-b224-1): disposed by the walk, then threw -> the callers' releases are skipped; release here
             }
@@ -1251,7 +1251,7 @@ export function createRegistry(config) {
         // finally-block bookkeeping via the gen-snapshot guard there. A cursor
         // into this node's list exists only while it has a frame, and it is
         // COMPUTING throughout that frame, so the flag gates the scan exactly.
-        if ((f & FLAG_COMPUTING) !== 0) dropCursors(node);
+        if ((f & 8 /* FLAG_COMPUTING */) !== 0) dropCursors(node);
         if (currentObserver === node) {
             currentObserver = null;
         }
@@ -1313,7 +1313,7 @@ export function createRegistry(config) {
             // freeLink null-derefs on `source.headSub`. Advance the cursor to the next
             // surviving dep instead. Only a COMPUTING target has a frame, so only it can
             // hold a cursor. Disposal path only; no steady-state cost.
-            if ((target.flags & FLAG_COMPUTING) !== 0) repairCursor(sLink, nDep);
+            if ((target.flags & 8 /* FLAG_COMPUTING */) !== 0) repairCursor(sLink, nDep);
 
             sLink.source = null;
             sLink.target = null;
@@ -1350,7 +1350,7 @@ export function createRegistry(config) {
         if (lifecycleCount !== 0) dropLifecycleHooks(node);
         node.gen = (node.gen + 1) | 0;
         if (node === flushCur) flushCur = null;   // R0c (F-b224-1): the running flush entry's catch then leaves this slot's QUEUED alone
-        if ((f & FLAG_COMPUTING) !== 0) {
+        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {
             node.nextFree = pinnedHead;   // A1.8 / F15: running -> pinned; a pin is released at its own frame / cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open
             pinnedHead = node;
         } else if (scopeDepth !== 0 && scopeOwned(node)) {
@@ -1367,9 +1367,9 @@ export function createRegistry(config) {
         // flags === 0 guard and the A1.7 gen checks make it run once per disposal,
         // next to activeNodes, so signals + computeds + effects === activeNodes holds
         // under owner-cascade and re-entrant disposal, inside cleanups too.
-        if ((f & FLAG_SIGNAL) !== 0) statSignals--;
-        else if ((f & FLAG_COMPUTED) !== 0) statComputeds--;
-        else if ((f & FLAG_EFFECT) !== 0) statEffects--;
+        if ((f & 32 /* FLAG_SIGNAL */) !== 0) statSignals--;
+        else if ((f & 1 /* FLAG_COMPUTED */) !== 0) statComputeds--;
+        else if ((f & 2 /* FLAG_EFFECT */) !== 0) statEffects--;
         statTotalDisposals++;   // 1.4: every node returned to the pool
     }
 
@@ -1435,7 +1435,7 @@ export function createRegistry(config) {
         // (it takes the prior firstOwned, which may be non-null), so it is a
         // real lifetime write, not a redundant clear.
         // A dead owner (disposed, slot pinned: A1.8) adopts nothing; the node is unowned (DV-A1-4).
-        if (currentOwner !== null && (flags & (FLAG_COMPUTED | FLAG_EFFECT)) !== 0 && currentOwner.flags !== 0) {
+        if (currentOwner !== null && (flags & (1 /* FLAG_COMPUTED */ | 2 /* FLAG_EFFECT */)) !== 0 && currentOwner.flags !== 0) {
             node.owner = currentOwner;
             node.nextOwned = currentOwner.firstOwned;
             if (currentOwner.firstOwned !== null) {
@@ -1563,7 +1563,7 @@ export function createRegistry(config) {
             disposeNode(child);
         }
         // F-b33-1: the body has read nothing yet and will read these writes -> not stale.
-        if (node.gen === g) node.flags &= ~FLAG_STALE_READ;
+        if (node.gen === g) node.flags &= ~64 /* FLAG_STALE_READ */;
     }
     /** Run this node's own cleanup(s) (cold half of runCleanup). @private */
     function runOwnCleanup(node) {
@@ -1586,7 +1586,7 @@ export function createRegistry(config) {
             currentOwner = (pw !== null && pw.gen === pwg) ? pw : null;
         }
         // F-b33-1: the body has read nothing yet and will read these writes -> not stale.
-        if (node.gen === g) node.flags &= ~FLAG_STALE_READ;
+        if (node.gen === g) node.flags &= ~64 /* FLAG_STALE_READ */;
     }
     // FIX-CL (LEDGER #55): the RE-RUN cleanup dispatchers. executeEffect / refreshComputed
     // call these BEFORE they set FLAG_COMPUTING (L-1: a stack overflow at any call entry
@@ -1615,7 +1615,7 @@ export function createRegistry(config) {
     // FIX-CL D (LEDGER #55, D-b175-1..3, body-first): cleanups attached before a node's FIRST run
     // (runWithOwner onto a never-run effect / computed). Cold only: each re-run cold half diverts a
     // never-run node here with one test; the hot bodies and the dispatchers are unchanged.
-    let skipPreRunCleanup = null;   // one shot: the node whose next run-start cold half runs no cleanup
+    var skipPreRunCleanup = null;   // one shot: the node whose next run-start cold half runs no cleanup
     /**
      * Drain the cleanups attached to a never-run node, catching every throw. Owned children
      * first (disposeOwned), repeated only after a child threw, at most maxFlushPasses passes;
@@ -1689,15 +1689,15 @@ export function createRegistry(config) {
         const g = node.gen;
         let errs = null;
         try {
-            node.flags |= FLAG_COMPUTING;   // L-1: set inside the try (an overflow at drainPreRun's entry clears it)
+            node.flags |= 8 /* FLAG_COMPUTING */;   // L-1: set inside the try (an overflow at drainPreRun's entry clears it)
             armDepth++;   // R1bNZ: a cleanup arm runs; releasePinned refuses until it exits
             errs = drainPreRun(node);
-        } catch (e) { armDepth--; node.flags &= ~FLAG_COMPUTING; throw e; }   // R1bNZ: throw exit
+        } catch (e) { armDepth--; node.flags &= ~8 /* FLAG_COMPUTING */; throw e; }   // R1bNZ: throw exit
         armDepth--;   // R1bNZ: normal exit
         if (node.gen !== g) unpinOwn(node);   // F-b224-1: disposed by a cleanup -> release its own pin at the arm's exit
         if (errs === null) return;
         if (node.gen !== g) throw firstRunErrors(errs);
-        node.flags &= ~(FLAG_COMPUTING | FLAG_STALE_READ);
+        node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);
         try { runFirstBody(node, true); } catch (e2) { errs.push(e2); }
         throw firstRunErrors(errs);
     }
@@ -1717,19 +1717,19 @@ export function createRegistry(config) {
         const g = node.gen;
         let errs = null;
         try {
-            node.flags |= FLAG_COMPUTING;   // L-1: set inside the try (an overflow at drainPreRun's entry clears it)
+            node.flags |= 8 /* FLAG_COMPUTING */;   // L-1: set inside the try (an overflow at drainPreRun's entry clears it)
             armDepth++;   // R1bNZ: a cleanup arm runs; releasePinned refuses until it exits
             errs = drainPreRun(node);
-        } catch (e) { armDepth--; node.flags &= ~FLAG_COMPUTING; throw e; }   // R1bNZ: throw exit
+        } catch (e) { armDepth--; node.flags &= ~8 /* FLAG_COMPUTING */; throw e; }   // R1bNZ: throw exit
         armDepth--;   // R1bNZ: normal exit
         if (node.gen !== g) { unpinOwn(node); return true; }   // F-b224-1: disposed by a cleanup -> release its own pin at the arm's exit
         if (errs === null) return false;
-        node.flags &= ~(FLAG_COMPUTING | FLAG_STALE_READ);
+        node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);
         runFirstBody(node, false);
         if (node.gen !== g) return true;
-        if ((node.flags & FLAG_HAS_ERROR) !== 0) errs.push(node.value);
+        if ((node.flags & 16 /* FLAG_HAS_ERROR */) !== 0) errs.push(node.value);
         node.value = firstRunErrors(errs);
-        node.flags |= FLAG_HAS_ERROR;
+        node.flags |= 16 /* FLAG_HAS_ERROR */;
         node.version = globalVersion;
         node.evalVersion = globalVersion;
         return true;
@@ -1761,13 +1761,13 @@ export function createRegistry(config) {
         if (node.evalVersion === 0 && node.headDep === null) { firstRunCleanupE(node); return; }
         const g = node.gen, m = node.markEpoch;
         try {
-            node.flags |= FLAG_COMPUTING;   // L-1: set inside the try; the catch clears it
+            node.flags |= 8 /* FLAG_COMPUTING */;   // L-1: set inside the try; the catch clears it
             armDepth++;   // R1bNZ: a cleanup arm runs; releasePinned refuses until it exits
             runCleanup(node);
         } catch (err) {
             armDepth--;   // R1bNZ: throw exit
             if (node.gen === g) {
-                node.flags &= ~(FLAG_COMPUTING | FLAG_STALE_READ);
+                node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);
                 // S1: every walk that reaches the node (and every STALE_READ flag) stamps markEpoch.
                 if (node.markEpoch !== m) requeueStaleEffect(node);
                 else if (node.evalVersion === 0 && node.headDep !== null) {
@@ -1805,7 +1805,7 @@ export function createRegistry(config) {
         if (node.version === 0) return firstRunCleanupC(node);
         const g = node.gen, m = node.markEpoch;
         try {
-            node.flags |= FLAG_COMPUTING;   // L-1: set inside the try; the catch clears it
+            node.flags |= 8 /* FLAG_COMPUTING */;   // L-1: set inside the try; the catch clears it
             armDepth++;   // R1bNZ: a cleanup arm runs; releasePinned refuses until it exits
             runCleanup(node);
         } catch (err) {
@@ -1814,7 +1814,7 @@ export function createRegistry(config) {
                 // S1 (ARG-E2 F1): a write reached this computed while its cleanups ran -> store err
                 // wrapped (undelivered); throwComputedError delivers it once and sets the far floor.
                 node.value = node.markEpoch !== m ? new UndeliveredCleanupError(err) : err;
-                node.flags = (node.flags | FLAG_HAS_ERROR) & ~(FLAG_COMPUTING | FLAG_STALE_READ);
+                node.flags = (node.flags | 16 /* FLAG_HAS_ERROR */) & ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);
                 node.version = globalVersion;
                 node.evalVersion = globalVersion;
             } else unpinOwn(node);   // F-b224-1: disposed by the cleanup -> release its own pin
@@ -1871,7 +1871,7 @@ export function createRegistry(config) {
             // re-walk), and disposeNode clears nextMark. No extra retention: nodePool owns
             // every node for the registry's life, and destroy() nulls nextMark.
             n.nextMark = nc ? startNode : null;
-            if (!nc && (n.flags & FLAG_COMPUTING) !== 0) {
+            if (!nc && (n.flags & 8 /* FLAG_COMPUTING */) !== 0) {
                 nc = true;
                 floor = markHead;
             }
@@ -1880,15 +1880,15 @@ export function createRegistry(config) {
             while (link !== null) {
                 const t = link.target;
                 const flags = t.flags;
-                if (!nc && (flags & (FLAG_COMPUTING | FLAG_STALE_READ)) === FLAG_COMPUTING && t !== writer) {
-                    t.flags = flags | FLAG_STALE_READ;
+                if (!nc && (flags & (8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */)) === 8 /* FLAG_COMPUTING */ && t !== writer) {
+                    t.flags = flags | 64 /* FLAG_STALE_READ */;
                 }
                 if (t.markEpoch !== gv) {
                     t.markEpoch = gv;
 
-                    if ((flags & FLAG_EFFECT) !== 0) {
-                        if ((flags & (FLAG_QUEUED | FLAG_COMPUTING)) === 0) {
-                            t.flags = flags | FLAG_QUEUED;
+                    if ((flags & 2 /* FLAG_EFFECT */) !== 0) {
+                        if ((flags & (4 /* FLAG_QUEUED */ | 8 /* FLAG_COMPUTING */)) === 0) {
+                            t.flags = flags | 4 /* FLAG_QUEUED */;
                             activeQueue[activeQueueLen++] = t;
                         }
                     } else {
@@ -1925,10 +1925,10 @@ export function createRegistry(config) {
      * @private
      */
     function requeueStaleEffect(node) {
-        node.flags &= ~FLAG_STALE_READ;
+        node.flags &= ~64 /* FLAG_STALE_READ */;
         node.evalVersion = 0;
-        if ((node.flags & FLAG_QUEUED) === 0) {
-            node.flags |= FLAG_QUEUED;
+        if ((node.flags & 4 /* FLAG_QUEUED */) === 0) {
+            node.flags |= 4 /* FLAG_QUEUED */;
             activeQueue[activeQueueLen++] = node;
         }
         if (batchDepth === 0 && !isFlushing) {
@@ -1947,10 +1947,10 @@ export function createRegistry(config) {
     // cleared only on that throw path), and once nodeSeq wraps a new effect can take the same id.
     // An id >= 2^30 stored here boxes (12 B per recorded drain) on 31-bit-Smi hosts (Chrome /
     // Electron); Node has 32-bit Smis and is unaffected. Same class as nodeSeq.
-    let staleDoneId = null;
+    var staleDoneId = null;
 
     // Nested stale re-pulls in flight (computedRunTail). Smi, capped at maxFlushPasses.
-    let staleRepulls = 0;
+    var staleRepulls = 0;
 
     /**
      * F-b33-1: the post-run tail of a computed whose flags carry FLAG_HAS_ERROR or
@@ -1966,12 +1966,12 @@ export function createRegistry(config) {
      * @private
      */
     function computedRunTail(node) {
-        if ((node.flags & FLAG_STALE_READ) === 0) return;
-        node.flags &= ~FLAG_STALE_READ;
+        if ((node.flags & 64 /* FLAG_STALE_READ */) === 0) return;
+        node.flags &= ~64 /* FLAG_STALE_READ */;
         stampFarFloor(node);
         if (staleRepulls >= maxFlushPasses) {
             node.value = new Error("CycleError: computed keeps invalidating its own reads");
-            node.flags |= FLAG_HAS_ERROR;
+            node.flags |= 16 /* FLAG_HAS_ERROR */;
             node.version = globalVersion;
             node.evalVersion = globalVersion;
             return;
@@ -2009,9 +2009,9 @@ export function createRegistry(config) {
                     t.markEpoch = gv;
                     const flags = t.flags;
 
-                    if ((flags & FLAG_EFFECT) !== 0) {
-                        if ((flags & (FLAG_QUEUED | FLAG_COMPUTING)) === 0) {
-                            t.flags = flags | FLAG_QUEUED;
+                    if ((flags & 2 /* FLAG_EFFECT */) !== 0) {
+                        if ((flags & (4 /* FLAG_QUEUED */ | 8 /* FLAG_COMPUTING */)) === 0) {
+                            t.flags = flags | 4 /* FLAG_QUEUED */;
                             activeQueue[activeQueueLen++] = t;
                         }
                     } else {
@@ -2081,7 +2081,7 @@ export function createRegistry(config) {
                     try {
                         // F21: run only while QUEUED; a stale entry (disposed, recycled into an
                         // un-queued resident, or period already served) -> skip
-                        if ((node.flags & FLAG_QUEUED) !== 0) {
+                        if ((node.flags & 4 /* FLAG_QUEUED */) !== 0) {
                             const scheduler = node.scheduler;
                             if (scheduler) {
                                 scheduler(node.schedulerThunk);  // reuse cached thunk
@@ -2091,7 +2091,7 @@ export function createRegistry(config) {
                         }
                     } catch (err) {
                         flushErrorBuffer[flushErrorCount++] = err;
-                        if (flushCur !== null && node.evalVersion !== 0) node.flags &= ~FLAG_QUEUED;   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit
+                        if (flushCur !== null && node.evalVersion !== 0) node.flags &= ~4 /* FLAG_QUEUED */;   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit
                     }
                 }
             }
@@ -2173,7 +2173,7 @@ export function createRegistry(config) {
         const g0 = node.preBatchEvals;
         for (let l = node.headSub; l !== null; l = l.nextSub) {
             const t = l.target, v = t.evalVersion, x = (v - g0) | 0;
-            if ((t.flags & FLAG_COMPUTING) !== 0 || x > 0 || x <= -0x20000000 || v === 0) return true;
+            if ((t.flags & 8 /* FLAG_COMPUTING */) !== 0 || x > 0 || x <= -0x20000000 || v === 0) return true;
         }
         return false;
     }
@@ -2185,7 +2185,7 @@ export function createRegistry(config) {
     // Truthiness test, not `!== 0` (D4: 25 B vs 31 before D2). With the D2 arm the body is 46 B, over the
     // small-function inline caps quoted by D4 (Maglev 27 B, TurboFan 30 B); no inlining is claimed here.
     // flags is a Smi bit set, so the truthiness test and `!== 0` are the same test.
-    function effectTail(node) { if (node.flags & FLAG_STALE_READ) requeueStaleEffect(node); else if (node.flags === 0) unpinOwn(node); }
+    function effectTail(node) { if (node.flags & 64 /* FLAG_STALE_READ */) requeueStaleEffect(node); else if (node.flags === 0) unpinOwn(node); }
     function throwEffectCycle() { throw new Error("CycleError: Infinite effect loop detected."); }
     function throwComputedCycle() { throw new Error("CycleError: Circular dependency detected."); }
     // ARG-E2 (F1): the cold throw arm of the computed read closure, pullComputed and peekComputed
@@ -2223,9 +2223,9 @@ export function createRegistry(config) {
     // slot no longer holding v throws v as cached: nothing written, nothing marked, no stranger touched.
     function throwComputedError(node, peek) {
         const v = node.value, gen = node.gen;
-        if ((node.flags & FLAG_COMPUTING) === 0 && v !== null && typeof v === "object" && v.constructor === RangeError &&
+        if ((node.flags & 8 /* FLAG_COMPUTING */) === 0 && v !== null && typeof v === "object" && v.constructor === RangeError &&
             (v.message === "Maximum call stack size exceeded" || v.message === "Maximum call stack size exceeded.") && node.gen === gen) {
-            node.value = undefined; node.flags &= ~FLAG_HAS_ERROR; node.version = 0; node.evalVersion = 0;
+            node.value = undefined; node.flags &= ~16 /* FLAG_HAS_ERROR */; node.version = 0; node.evalVersion = 0;
             const g = globalVersion, m = g < -0x40000001 ? (g + 0x40000002) + 0x7FFFFFFF : g - 0x3FFFFFFF; node.markEpoch = m === 0 ? -1 : m; throw v;
         }
         if (!(v instanceof UndeliveredCleanupError)) throw v;
@@ -2234,7 +2234,7 @@ export function createRegistry(config) {
         node.value = e;
         stampFarFloor(node);
         const o = currentObserver;
-        if (!peek && o !== null && (o.flags & FLAG_COMPUTING) !== 0) { o.flags |= FLAG_STALE_READ; o.markEpoch = globalVersion; }
+        if (!peek && o !== null && (o.flags & 8 /* FLAG_COMPUTING */) !== 0) { o.flags |= 64 /* FLAG_STALE_READ */; o.markEpoch = globalVersion; }
         throw e;
     }
 
@@ -2271,7 +2271,7 @@ export function createRegistry(config) {
      * @private
      */
     function executeEffect(node) {
-        if ((node.flags & FLAG_COMPUTING) !== 0) throwEffectCycle();
+        if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) throwEffectCycle();
         // SELF-DISPOSE / ABA DETECTION: snapshot the gen ONCE, before any user code (the
         // pre-walk's pulls, runCleanup's cleanups, the body). disposeNode bumps gen, so if
         // it advanced the node was disposed -- and, if that happened at depth 0, possibly
@@ -2288,7 +2288,7 @@ export function createRegistry(config) {
                 const dep = link.source;
                 // A1.9 (S3): the pull ran user code that freed (maybe recycled) this link;
                 // its nextDep is gone, so stop walking and run the body (fail closed).
-                if ((dep.flags & FLAG_COMPUTED) !== 0 && dep.evalVersion !== globalVersion && pullMoved(link, dep, node)) { needsRun = true; break; }
+                if ((dep.flags & 1 /* FLAG_COMPUTED */) !== 0 && dep.evalVersion !== globalVersion && pullMoved(link, dep, node)) { needsRun = true; break; }
                 if (((dep.version - evalVer) | 0) > 0) {
                     needsRun = true;
                     break;
@@ -2300,7 +2300,7 @@ export function createRegistry(config) {
 
         // AUD-F G1 (K1 kept): one FLAG_QUEUED_STALE clear serves both exits (one copy of its bytes).
         // No user code runs between the pre-walk's gen test and this clear on either path.
-        node.flags &= ~FLAG_QUEUED_STALE;
+        node.flags &= ~68 /* FLAG_QUEUED_STALE */;
         if (!needsRun) {
             node.evalVersion = globalVersion;
             return;
@@ -2326,7 +2326,7 @@ export function createRegistry(config) {
         const savedCur = activeObserverCurrentDep;
         cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30
         activeObserverCurrentDep = node.headDep;
-        node.flags |= FLAG_COMPUTING;
+        node.flags |= 8 /* FLAG_COMPUTING */;
         try {
             fireRecompute(node);
             (0, node.computeFn)();
@@ -2337,7 +2337,7 @@ export function createRegistry(config) {
                 // from queueing us, so a later stamp would absorb that write and the next
                 // pre-walk would miss it.
                 node.evalVersion = globalVersion;
-                node.flags &= ~FLAG_COMPUTING;
+                node.flags &= ~8 /* FLAG_COMPUTING */;
                 stale = activeObserverCurrentDep;
             }
             // K2 (AUD-F G1): the frame is fully unwound (stamp, COMPUTING, observer, owner,
@@ -2379,7 +2379,7 @@ export function createRegistry(config) {
             refreshComputed(node, 0);
             if (node.gen !== g) return undefined;   // disposed during the refresh
         }
-        if ((node.flags & FLAG_HAS_ERROR) !== 0) throwComputedError(node);
+        if ((node.flags & 16 /* FLAG_HAS_ERROR */) !== 0) throwComputedError(node);
         return node.value;
     }
 
@@ -2397,7 +2397,7 @@ export function createRegistry(config) {
             refreshComputed(node, 0);
             if (node.gen !== g) return undefined;   // disposed during the refresh
         }
-        if ((node.flags & FLAG_HAS_ERROR) !== 0) throwComputedError(node, true);
+        if ((node.flags & 16 /* FLAG_HAS_ERROR */) !== 0) throwComputedError(node, true);
         return node.value;
     }
 
@@ -2448,7 +2448,7 @@ export function createRegistry(config) {
             const evalVer = node.evalVersion | 0;
             while (link !== null) {
                 const dep = link.source;
-                if ((dep.flags & FLAG_COMPUTED) !== 0 && dep.evalVersion !== globalVersion) {
+                if ((dep.flags & 1 /* FLAG_COMPUTED */) !== 0 && dep.evalVersion !== globalVersion) {
                     refreshComputed(dep, depth + 1);
                     if (link.source !== dep || link.target !== node) { shouldRun = true; break; }   // A1.9: link freed
                 }
@@ -2463,7 +2463,7 @@ export function createRegistry(config) {
         }
 
         if (shouldRun) {
-            if ((node.flags & FLAG_COMPUTING) !== 0) throwComputedCycle();
+            if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) throwComputedCycle();
             // B1 (r3) + FIX-CL (#55): stop if a cleanup disposed the node or threw (error cached). runCleanupC's
             // gen snapshot equals savedGen: no user code runs since the snapshot or the pre-walk's gen test.
             if (runCleanupC(node)) return;   // CROSS-EDGE L3->L2: dispose owned children before recompute
@@ -2480,7 +2480,7 @@ export function createRegistry(config) {
             const savedCur = activeObserverCurrentDep;
             cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30
             activeObserverCurrentDep = node.headDep;
-            node.flags |= FLAG_COMPUTING;
+            node.flags |= 8 /* FLAG_COMPUTING */;
             try {
                 fireRecompute(node);
                 const newValue = (0, node.computeFn)();
@@ -2489,17 +2489,17 @@ export function createRegistry(config) {
                 if (node.gen === savedGen) {
                     const eq = node.equals;
                     // D-K: leaving an error is always a change; equals is not called on the error.
-                    if ((node.evalVersion === 0 || (node.flags & FLAG_HAS_ERROR) !== 0 || !eq ||
+                    if ((node.evalVersion === 0 || (node.flags & 16 /* FLAG_HAS_ERROR */) !== 0 || !eq ||
                         !eq(node.value, newValue)) && node.gen === savedGen) {
                         node.value = newValue;
                         node.version = globalVersion;
                     }
-                    node.flags &= ~FLAG_HAS_ERROR;
+                    node.flags &= ~16 /* FLAG_HAS_ERROR */;
                 }
             } catch (err) {
                 if (node.gen === savedGen) {
                     node.value = err;
-                    node.flags |= FLAG_HAS_ERROR;
+                    node.flags |= 16 /* FLAG_HAS_ERROR */;
                     node.version = globalVersion;
                 } else {
                     // The body disposed `node` and then threw. The error has
@@ -2513,7 +2513,7 @@ export function createRegistry(config) {
             } finally {
                 if (node.gen === savedGen) {
                     node.evalVersion = globalVersion;   // S9: before the sever (see executeEffect)
-                    node.flags &= ~FLAG_COMPUTING;
+                    node.flags &= ~8 /* FLAG_COMPUTING */;
                     stale = activeObserverCurrentDep;
                 }
                 // K2: unwound before the first call (see executeEffect).
@@ -2524,7 +2524,7 @@ export function createRegistry(config) {
                 if (stale !== null) severStale(node, stale);
             }
             if (node.flags === 0) { unpinOwn(node); return; }   // disposed during body: D2 (F-b224-1) releases its pin at this frame exit
-            if ((node.flags & FLAG_ERR_OR_STALE) !== 0) computedRunTail(node);
+            if ((node.flags & 80 /* FLAG_ERR_OR_STALE */) !== 0) computedRunTail(node);
             return;
         }
 
@@ -2582,7 +2582,7 @@ export function createRegistry(config) {
      */
     function signal(initial, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(initial, FLAG_SIGNAL);
+        const node = createNode(initial, 32 /* FLAG_SIGNAL */);
         node.equals = equals;
         node.version = globalVersion;
         statSignals++;
@@ -2661,7 +2661,7 @@ export function createRegistry(config) {
      */
     function computed(fn, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(undefined, FLAG_COMPUTED);
+        const node = createNode(undefined, 1 /* FLAG_COMPUTED */);
         node.computeFn = fn;
         node.equals = equals;
         statComputeds++;
@@ -2688,7 +2688,7 @@ export function createRegistry(config) {
                 // node.gen equals birthGen up to the refresh (the else arm re-checks after allocateLink, LEDGER #44)
                 if (node.gen !== birthGen) return undefined;   // disposed during the refresh
             }
-            if ((node.flags & FLAG_HAS_ERROR) !== 0) throwComputedError(node);
+            if ((node.flags & 16 /* FLAG_HAS_ERROR */) !== 0) throwComputedError(node);
             return node.value;
         };
 
@@ -2835,7 +2835,7 @@ export function createRegistry(config) {
      */
     function signalBox(initial, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(initial, FLAG_SIGNAL_BOX);
+        const node = createNode(initial, 160 /* FLAG_SIGNAL_BOX */);
         node.equals = equals;
         node.version = globalVersion;
         statSignals++;
@@ -2860,7 +2860,7 @@ export function createRegistry(config) {
      */
     function computedBox(fn, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(undefined, FLAG_COMPUTED_BOX);
+        const node = createNode(undefined, 129 /* FLAG_COMPUTED_BOX */);
         node.computeFn = fn;
         node.equals = equals;
         statComputeds++;
@@ -2926,7 +2926,7 @@ export function createRegistry(config) {
      */
     function effect(fn, opts) {
         const scheduler = (opts !== undefined) ? opts.scheduler : undefined;
-        const node = createNode(undefined, FLAG_EFFECT);
+        const node = createNode(undefined, 2 /* FLAG_EFFECT */);
         node.computeFn = fn;
         node.scheduler = scheduler;
         statEffects++;
@@ -2945,7 +2945,7 @@ export function createRegistry(config) {
                 // The inline guard preserves ABA correctness across dispose+recycle
                 // (gen bumps on disposeNode -> stale thunk no-ops).
                 node.schedulerThunk = () => {
-                    if (node.gen === gen && (node.flags & FLAG_EFFECT) !== 0) executeEffect(node);
+                    if (node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);
                 };
                 scheduler(node.schedulerThunk);
             } else {
@@ -3013,11 +3013,11 @@ export function createRegistry(config) {
     // handles, effect()'s first-run-throw tail). The cleanups and op-2 / op-4 listeners a dispose
     // runs see disposeDepth > 0, so snapshot() refuses inside them. Smi (bounded by the JS stack).
     // Cold: never inside the pinned disposeNode body.
-    let disposeDepth = 0;
+    var disposeDepth = 0;
     // C-RESET D-6 (ADDENDUM 3, 2b): the AggregateError resetRounds() leaves for reset() to throw
     // AFTER batch()'s closing flush (so a flush error rides in it, last). Set and cleared only by
     // reset() / resetRounds(); null outside a reset. Cold.
-    let resetFail = null;
+    var resetFail = null;
     function disposeGuarded(node) {
         disposeDepth++;
         try { disposeNode(node); } finally { disposeDepth--; }
@@ -3105,7 +3105,7 @@ export function createRegistry(config) {
         const node = liveNode(ownerHandle);
         const pw = currentOwner, pwg = pw !== null ? pw.gen : 0;
         const po = currentObserver, pg = po !== null ? po.gen : 0;
-        currentOwner = (node !== undefined && (node.flags & (FLAG_COMPUTED | FLAG_EFFECT)) !== 0) ? node : null;
+        currentOwner = (node !== undefined && (node.flags & (1 /* FLAG_COMPUTED */ | 2 /* FLAG_EFFECT */)) !== 0) ? node : null;
         currentObserver = null;
         const scoped = currentOwner !== null;
         if (scoped) scopeOwners[scopeDepth++] = currentOwner;   // D-b183-3: no call between this push and the try
@@ -3445,7 +3445,7 @@ export function createRegistry(config) {
             const d0 = statTotalDisposals;
             let lost = 0;
             for (let p = 0; p < 3; p++) {
-                const kind = p === 0 ? FLAG_EFFECT : (p === 1 ? FLAG_COMPUTED : FLAG_SIGNAL);
+                const kind = p === 0 ? 2 /* FLAG_EFFECT */ : (p === 1 ? 1 /* FLAG_COMPUTED */ : 32 /* FLAG_SIGNAL */);
                 for (let i = nodePool.length - 1; i >= 0; i--) {
                     const n = nodePool[i];
                     while ((n.flags & kind) !== 0 && n.owner === null) {
@@ -3522,7 +3522,7 @@ export function createRegistry(config) {
     function describeNode(node) {
         const g = node.gen;
         const fl = node.flags;
-        const kind = (fl & FLAG_EFFECT) !== 0 ? "effect" : (fl & FLAG_COMPUTED) !== 0 ? "computed" : "signal";
+        const kind = (fl & 2 /* FLAG_EFFECT */) !== 0 ? "effect" : (fl & 1 /* FLAG_COMPUTED */) !== 0 ? "computed" : "signal";
         // Plain property assignment, not Object.defineProperty.
         // Object.keys() never includes symbol-keyed properties regardless of
         // descriptor -- enumerable: false was defending nothing. Confirmed
@@ -3596,9 +3596,9 @@ export function createRegistry(config) {
     /** kind string for a live node, distinguishing box vs callable form. */
     function snapshotKind(n) {
         const f = n.flags;
-        if ((f & FLAG_EFFECT) !== 0) return "effect";
-        const isBox = (f & FLAG_BOX) !== 0;
-        if ((f & FLAG_COMPUTED) !== 0) return isBox ? "computedBox" : "computed";
+        if ((f & 2 /* FLAG_EFFECT */) !== 0) return "effect";
+        const isBox = (f & 128 /* FLAG_BOX */) !== 0;
+        if ((f & 1 /* FLAG_COMPUTED */) !== 0) return isBox ? "computedBox" : "computed";
         return isBox ? "signalBox" : "signal";
     }
 
@@ -3652,7 +3652,7 @@ export function createRegistry(config) {
             // D-B (1.6.0): a body running under untrack() / createRoot() / runWithOwner() leaves
             // currentObserver null, so the guard above misses it -- but its node still carries
             // FLAG_COMPUTING. Fail closed on ANY running body (cold: one AND per live node).
-            if ((n.flags & FLAG_COMPUTING) !== 0) {
+            if ((n.flags & 8 /* FLAG_COMPUTING */) !== 0) {
                 throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
             }
             // D-D2 (1.6.0): a pending scheduled run would be lost (restore carries no scheduler).
@@ -3665,7 +3665,7 @@ export function createRegistry(config) {
             // marker (D-b171-1, LEDGER #55), so nothing unscheduled is refused here. An effect whose
             // first run's pre-run cleanup threw still runs its body (body-first, D-b175-2), so it is
             // stamped and not refused here.
-            if ((n.flags & FLAG_QUEUED) !== 0 || ((n.flags & FLAG_EFFECT) !== 0 && n.evalVersion === 0)) {
+            if ((n.flags & 4 /* FLAG_QUEUED */) !== 0 || ((n.flags & 2 /* FLAG_EFFECT */) !== 0 && n.evalVersion === 0)) {
                 throw new Error("[lite-signal] snapshot: graph not settled (scheduled effect run pending)");
             }
             const deps = [];
@@ -3787,7 +3787,7 @@ export function createRegistry(config) {
                     node.version = vers[i];
                     node.evalVersion = evs[i];   // D-M: the recorded stamps
                     node.markEpoch = mes[i];
-                    if (P.hasErr[i] === 1) node.flags |= FLAG_HAS_ERROR;
+                    if (P.hasErr[i] === 1) node.flags |= 16 /* FLAG_HAS_ERROR */;
                 }
                 else if (P.seed[i] === 1) {
                     // DIRTY and evaluated (D-I2 / D-L): copy the recorded value + version
@@ -3798,7 +3798,7 @@ export function createRegistry(config) {
                     node.version = vers[i];
                     node.evalVersion = evs[i];
                     node.markEpoch = mes[i];
-                    if (P.hasErr[i] === 1) node.flags |= FLAG_HAS_ERROR;
+                    if (P.hasErr[i] === 1) node.flags |= 16 /* FLAG_HAS_ERROR */;
                 }
                 else {
                     // Never evaluated (version 0, evalVersion 0): nothing seeded. Pass 2
@@ -3811,7 +3811,7 @@ export function createRegistry(config) {
                 // Build the effect node WITHOUT running its body (user decision:
                 // restore state, do not re-fire). Its recorded stamps are copied (D-M),
                 // so it fires on the next dependency change exactly as live's would.
-                node = createNode(undefined, FLAG_EFFECT);
+                node = createNode(undefined, 2 /* FLAG_EFFECT */);
                 node.computeFn = fn;
                 node.evalVersion = evs[i];   // never 0 (validated)
                 node.markEpoch = mes[i];
@@ -4058,7 +4058,7 @@ export function createRegistry(config) {
         createScope
     };
     // A1 cursor-repair log (see fixLog): declared last so no existing context slot moves (LEDGER #70).
-    let fixLen = 0;
+    var fixLen = 0;
     // k = the depth of the frame being resumed (it owns c). Entries apply to frames BELOW the depth they were
     // logged at; once applied to frame k they are lowered to k, so a cursor saved later is never touched.
     // Full scan (D-b240-1); a k === 1 restore then clears the log (D-b240-5).
@@ -4098,7 +4098,7 @@ export function createRegistry(config) {
     // them (D-b183-3), or moved here by unpinOwn when their frame unwound inside one. Released by unpinScope
     // or releasePinned. Declared last (LEDGER #70 / D-CS-1: no existing context slot moves); nothing reads
     // it during construction.
-    let scopePinHead = null;
+    var scopePinHead = null;
     /**
      * SG2 (F-b224-1): a runWithOwner scope on the disposed `node` closed -> release its scope pin to
      * the free list. Refuses while an outer scope still owns the node (scopeOwned), so the last
@@ -4119,14 +4119,14 @@ export function createRegistry(config) {
     // while it is non-zero. Never zeroed by destroy / reset (LEDGER-draft 13, U-DESTROY): zeroed by a reset
     // run inside an arm, it would read -1 after that arm's decrement and refuse every later release.
     // Declared last (D-CS-1).
-    let armDepth = 0;
+    var armDepth = 0;
     // R0c (F-b224-1): the node of the flushEffects entry running now. Only one loop writes it (a nested
     // flushEffects returns at once: isFlushing). disposeNode nulls it at the gen bump, so the entry's catch
     // clears QUEUED only while it still names the entry's node; the catch reads it only after the loop's
     // own store. After a flush it may still name the last entry's node: destroy() clears every pooled
     // node's fields (value / computeFn / cleanupFn / ...), so that reference holds no user data; reset /
     // destroy do not null it (nothing reads it outside the loop). Declared last (D-CS-1).
-    let flushCur = null;
+    var flushCur = null;
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to
@@ -4139,7 +4139,7 @@ export function createRegistry(config) {
 // GLOBAL BINDINGS
 // -----------------------------------------------------------------
 
-let defaultRegistry = createRegistry();
+var defaultRegistry = createRegistry();
 
 export function setDefaultRegistry(registry) {
     defaultRegistry = registry;

@@ -1,10 +1,10 @@
 // instr.mjs -- b230 U3 B2 (F-b224-1 ALL3x): instrumented-engine builders (O1 / O1c / R1a / O1f), firing controls, and the
 // B2 probe drivers (haz1 / firstrun / nestflush / unwind / armreset / locals / L21B). Test-only; never touches Signal.js.
-// The builders instr / instrC / addR1aCtr / instrF below are VERBATIM slices of the research builders
+// The builders instr / instrC / addR1aCtr / instrF below are VERBATIM slices (engine text in the r1 var / FLAG spelling) of the research builders
 // (.handoff/research/pinned-slots/{scope/mkbuilds-scope,r1c/mkbuilds-r1c,r1d/R1/mkbuilds-R1,r1d/R0/mkbuilds-R0}.mjs), applied to the
 // engine text through the count-checked rep() with the b229 U2 comment REMAP (instr/mkinstr-b228.mjs): a count != want THROWS, so
 // a row against an engine whose anchors moved (the before build b5289277 has none of the new unpin sites) FAILS by anchor miss.
-// Instrumented copies are strip-equal to U2's coded-I / -Ic / -If (b229 strip-cmp; .handoff/b230/u3b2/strip-check.txt).
+// Instrumented copies were (before r1) strip-equal to U2's coded-I / -Ic / -If (b229 strip-cmp; .handoff/b230/u3b2/strip-check.txt).
 // Controls (CTLIMM, CTLEARLY, CTLEIMM, CTLSRUN, CTLSNEST) are re-derived onto the CODED text; each plant bumps
 // globalThis.__B230I.hit.<NAME> when it executes (a plant with no reach counter is void).
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync } from "node:fs";
@@ -18,7 +18,7 @@ const ARMS = ["rerunCleanupEffect", "rerunCleanupComputed", "firstRunCleanupE", 
 const REMAP = [
   ["        scopePinHead = null;   // b226 S\n", "        scopePinHead = null;   // SG2: scope pins likewise; armDepth is not zeroed here (R1bNZ)\n"],
   ["        while ((child = node.firstOwned) !== null) {\n", "        while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node\n"],
-  ["node.flags &= ~FLAG_QUEUED;   // stranded QUEUED (no call: holds at the stack limit)\n", "node.flags &= ~FLAG_QUEUED;   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit\n"],
+  ["node.flags &= ~FLAG_QUEUED;   // stranded QUEUED (no call: holds at the stack limit)\n", "node.flags &= ~4 /* FLAG_QUEUED */;   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit\n"],
   ["   // stranded QUEUED (no call: holds at the stack limit)\n", "   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit\n"],
   ["        while (node.gen === g && (child = node.firstOwned) !== null) {   // b227 R1a\n", "        while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node\n"],
 ];
@@ -40,7 +40,7 @@ function instr(src, tag, kind) {   // kind: "base" (HEAD, HEAD2), "d2", "s" (S a
   s = rep(s, "export class CapacityError extends Error {\n",
     "const __ps = ((globalThis.__PS || (globalThis.__PS = {}))[" + JSON.stringify(tag) + "] = { pins: 0, spins: 0, unpins: 0, moves: 0, scalls: 0, sunpins: 0, ctlRun: 0, releases: 0, released: 0, sspliced: 0, missDeep: 0, missTop: 0, hw: 0, shw: 0, ce: 0, viol: 0, violSites: {}, handouts: 0, fsMax: 0 });\nexport class CapacityError extends Error {\n");
   s = rep(s, "        if (policy === \"throw\" && nodePool.length >= currentNodesCapacity) throw new CapacityError(\"nodes\", currentNodesCapacity);\n", "        if (policy === \"throw\" && nodePool.length >= currentNodesCapacity) { __ps.ce++; throw new CapacityError(\"nodes\", currentNodesCapacity); }\n");
-  s = rep(s, "    let pinnedHead = null;\n", "    let pinnedHead = null;\n    let __pinLen = 0, __spLen = 0; const __fs = []; let __fsN = 0;\n");
+  s = rep(s, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    let __pinLen = 0, __spLen = 0; const __fs = []; let __fsN = 0;\n");
   s = rep(s, "        for (let i = 0; i < scopeDepth; i++) if (scopeOwners[i] === node) return true;\n        return false;\n    }\n",
     "        for (let i = 0; i < scopeDepth; i++) if (scopeOwners[i] === node) return true;\n        return false;\n    }\n" +
     "    function __chk(n, site) {\n        __ps.handouts++;\n        let k = null;\n        for (let i = 0; i < __fsN; i++) if (__fs[i] === n) { k = 'fs'; break; }\n" +
@@ -75,7 +75,7 @@ function instr(src, tag, kind) {   // kind: "base" (HEAD, HEAD2), "d2", "s" (S a
   s = rep(s, "        cursorDepth = d + 1;   // Smi, as in the frames\n", "        cursorDepth = d + 1;   // Smi, as in the frames\n        __fs[__fsN++] = node; if (__fsN > __ps.fsMax) __ps.fsMax = __fsN;\n");
   s = rep(s, "\n        cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30\n", "\n        cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30\n        __fs[__fsN++] = node; if (__fsN > __ps.fsMax) __ps.fsMax = __fsN;\n");
   s = rep(s, "\n            cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30\n", "\n            cursorDepth = d + 1;   // Smi: depth is bounded by the JS stack, far below 2^30\n            __fs[__fsN++] = node; if (__fsN > __ps.fsMax) __ps.fsMax = __fsN;\n");
-  s = rep(s, "        } finally {\n            if (node.gen === g) node.flags &= ~FLAG_COMPUTING;\n", "        } finally {\n            __fs[--__fsN] = null;\n            if (node.gen === g) node.flags &= ~FLAG_COMPUTING;\n");
+  s = rep(s, "        } finally {\n            if (node.gen === g) node.flags &= ~8 /* FLAG_COMPUTING */;\n", "        } finally {\n            __fs[--__fsN] = null;\n            if (node.gen === g) node.flags &= ~8 /* FLAG_COMPUTING */;\n");
   s = rep(s, "        } finally {\n            if (node.gen === savedGen) {\n                // S9: stamp BEFORE the sever.", "        } finally {\n            __fs[--__fsN] = null;\n            if (node.gen === savedGen) {\n                // S9: stamp BEFORE the sever.");
   s = rep(s, "            } finally {\n                if (node.gen === savedGen) {\n                    node.evalVersion = globalVersion;   // S9", "            } finally {\n                __fs[--__fsN] = null;\n                if (node.gen === savedGen) {\n                    node.evalVersion = globalVersion;   // S9");
   return s;
@@ -114,7 +114,7 @@ function instrF(src, tag) {
   let s = src;
   s = rep(s, "export class CapacityError extends Error {\n",
     "const __psf = ((globalThis.__PS || (globalThis.__PS = {}))[" + JSON.stringify(tag) + "] = { entries: 0, fh: 0, fhSites: {}, catches: 0, catchMv: 0, fclear: 0, fclearMv: 0 });\nexport class CapacityError extends Error {\n");
-  s = rep(s, "    let pinnedHead = null;\n", "    let pinnedHead = null;\n    let __fnode = null;\n");
+  s = rep(s, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    let __fnode = null;\n");
   const H = (site) => "if (node === __fnode) { __psf.fh++; __psf.fhSites." + site + " = (__psf.fhSites." + site + " || 0) + 1; }";
   s = rep(s, "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n        }\n        activeNodes = (activeNodes + 1) | 0;\n",
     "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n            " + H("pop") + "\n        }\n        activeNodes = (activeNodes + 1) | 0;\n");
@@ -125,7 +125,7 @@ function instrF(src, tag) {
   s = rep(s, "                    const node = currentQueue[i];\n", "                    const node = currentQueue[i];\n                    const __fg = node.gen; __fnode = node; __psf.entries++;\n");
   s = rep(s, "                        flushErrorBuffer[flushErrorCount++] = err;\n", "                        __psf.catches++; if (node.gen !== __fg) __psf.catchMv++;\n                        flushErrorBuffer[flushErrorCount++] = err;\n");
   s = rep(s, CLR_TAIL + "                    }\n",
-    "{ if (node.gen !== __fg) { __psf.fclearMv++; if ((node.flags & FLAG_QUEUED) !== 0) __psf.fclear++; } node.flags &= ~FLAG_QUEUED; }   // stranded QUEUED (no call: holds at the stack limit)\n                    }\n                    __fnode = null;\n");
+    "{ if (node.gen !== __fg) { __psf.fclearMv++; if ((node.flags & 4 /* FLAG_QUEUED */) !== 0) __psf.fclear++; } node.flags &= ~4 /* FLAG_QUEUED */; }   // stranded QUEUED (no call: holds at the stack limit)\n                    }\n                    __fnode = null;\n");
   return s;
 }
 
@@ -133,15 +133,15 @@ function instrF(src, tag) {
 const HIT = (n) => "globalThis.__B230I.hit." + n + "++";
 const CTL = {
   // a running node is freed at once instead of pinned (the pin condition's COMPUTING clause dropped)
-  CTLIMM: (t) => rep(t, "        if ((f & FLAG_COMPUTING) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & FLAG_COMPUTING) !== 0 && (" + HIT("CTLIMM") + ", false)) {\n            node.nextFree = pinnedHead;"),
+  CTLIMM: (t) => rep(t, "        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & 8 /* FLAG_COMPUTING */) !== 0 && (" + HIT("CTLIMM") + ", false)) {\n            node.nextFree = pinnedHead;"),
   // refreshComputed's disposed-during-body exit releases EVERY pin at once (releasePinned at a live outer frame) instead of its own
   CTLEARLY: (t) => rep(t, "            if (node.flags === 0) { unpinOwn(node); return; }   // disposed during body", "            if (node.flags === 0) { " + HIT("CTLEARLY") + "; releasePinned(); return; }   // disposed during body"),
   // arm-immune: a node disposed while one of the 4 arms is active for it goes straight to the free list (research mkIMM, on the coded text)
   CTLEIMM: (t) => {
-    let s = rep(t, "    let pinnedHead = null;\n", "    let pinnedHead = null;\n    const __am = []; let __amN = 0;\n");
+    let s = rep(t, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    const __am = []; let __amN = 0;\n");
     for (const A of ARMS) s = rep(s, "    function " + A + "(node) {\n", "    function " + A + "(node) {\n        __am[__amN++] = node;\n        try { return __i_" + A + "(node); } finally { __am[--__amN] = null; }\n    }\n    function __i_" + A + "(node) {\n");
     s = rep(s, "    function runFirstBody(node, isEffect) {\n", "    function __immArm(n) { for (let i = 0; i < __amN; i++) if (__am[i] === n) return true; return false; }\n    function runFirstBody(node, isEffect) {\n        for (let i = 0; i < __amN; i++) if (__am[i] === node) __am[i] = null;\n");
-    return rep(s, "        if ((f & FLAG_COMPUTING) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & FLAG_COMPUTING) !== 0 && !(__immArm(node) && (" + HIT("CTLEIMM") + ", true))) {\n            node.nextFree = pinnedHead;");
+    return rep(s, "        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & 8 /* FLAG_COMPUTING */) !== 0 && !(__immArm(node) && (" + HIT("CTLEIMM") + ", true))) {\n            node.nextFree = pinnedHead;");
   },
   // unpinScope also frees a RUNNING pin (ignores the kind)
   CTLSRUN: (t) => rep(t, "        if (n === null) return;\n        if (p === null) scopePinHead = n.nextFree;",

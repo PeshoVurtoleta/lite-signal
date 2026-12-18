@@ -14,8 +14,9 @@
  *     post:{bop}, values, wallMs, status}, SPEC-B section 7) and returns the run-level verdict;
  *   - wrapStreamProblems(recs) returns an array of problems (empty = clean); the test compares problem COUNTS
  *     between a stream and its damaged twin, so it does not depend on the exact header fields;
- *   - each REWRITES entry exposes .anchor (string), .lhs, .ident, .counter, .required (shape taken from nearwrap.mjs after the
- *     reviewer ruling; the EXPECTED values - counts 6/7, start values - are from the spec/census, not from the code).
+ *   - each REWRITES entry exposes .anchor (string, the live spelling), .lhs, .init, .ident, .counter, .required and, for the five
+ *     two-spelling counters, .lhsFrozen; lhsIn(src, entry) names the lhs a source carries (null = absent, 2+ matches throw)
+ *     (shape taken from nearwrap.mjs after the reviewer ruling; the EXPECTED values - counts 6/7, start values - are from the spec/census, not from the code).
  */
 
 import { test } from 'node:test';
@@ -30,7 +31,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REWRITES, derive } from '../bench/soak/nearwrap.mjs';
+import { REWRITES, derive, lhsIn } from '../bench/soak/nearwrap.mjs';
 import { SoakConfigError } from '../bench/soak/config.mjs';
 import { spinVersion } from '../bench/torture/helpers/spin.mjs';
 import { createRegistry } from '../Signal.js';
@@ -193,17 +194,30 @@ test('wrapStreamProblems: a summary greener than the re-derivation is a problem;
 /* ---- NEARWRAP derive (A5) --------------------------------------------------------------------------- */
 
 const KERNELS = [['tree', SRC, 6], ['headpatched', HP_SRC, 7]];   // tree 7 -> 6: evalCount left the tree (AUD-E2, D-AUD-3); headpatched keeps its float64 one
-const present = (src) => REWRITES.filter((r) => src.split(r.anchor).length - 1 >= 1);
+const present = (src) => REWRITES.filter((r) => lhsIn(src, r) !== null);
+const anchorIn = (src, r) => lhsIn(src, r) + ' = ' + r.init + ';';   // the initializer text this source carries
 const identRe = (id) => new RegExp('(^|[^A-Za-z0-9_$])' + id + '(?![A-Za-z0-9_$])');
 const countOf = (src, a) => src.split(a).length - 1;
 const thrownConfig = (fn) => { try { fn(); } catch (e) { return e instanceof SoakConfigError; } return false; };
+const configMsg = (fn) => { try { fn(); } catch (e) { assert.ok(e instanceof SoakConfigError, String(e)); return e.message; } return 'did not throw'; };
+// The five two-spelling counters, literally: initializer text without its keyword, and the keyword each kernel carries.
+const FIVE = [['globalVersion', 'globalVersion = 1;'], ['batchEpoch', 'batchEpoch = 1;'], ['nodeSeq', 'nodeSeq = 1 | 0;'],
+    ['statTotalAllocations', 'statTotalAllocations = 0;'], ['statTotalDisposals', 'statTotalDisposals = 0;']];
+const KEYWORD = { tree: ['var ', 'let '], headpatched: ['let ', 'var '] };   // [carried, other]
 
 test('REWRITES: on each kernel every present anchor matches exactly once; an absent required:false counter is absent entirely', () => {
     for (const [name, src, count] of KERNELS) {
         for (const r of REWRITES) {
-            const n = countOf(src, r.anchor);
-            if (r.required === false && n === 0) { assert.ok(!identRe(r.ident).test(src), name + ': ' + r.counter + ' identifier must not appear'); continue; }
-            assert.equal(n, 1, name + ' anchor ' + r.counter);
+            const lhs = lhsIn(src, r);
+            if (r.required === false && lhs === null) { assert.ok(!identRe(r.ident).test(src), name + ': ' + r.counter + ' identifier must not appear'); continue; }
+            assert.notEqual(lhs, null, name + ' anchor ' + r.counter);
+            assert.equal(countOf(src, anchorIn(src, r)), 1, name + ' anchor ' + r.counter);
+        }
+        for (const [counter, init] of FIVE) {
+            const [own, other] = KEYWORD[name];
+            assert.equal(lhsIn(src, REWRITES.find((r) => r.counter === counter)), own + counter, name + ' spelling ' + counter);
+            assert.equal(countOf(src, own + init), 1, name + ' ' + own + init);
+            assert.equal(countOf(src, other + init), 0, name + ' ' + other + init);
         }
         assert.equal(present(src).length, count, name + ' census count (tree 6 since AUD-E2 / D-AUD-3, headpatched 7)');
     }
@@ -232,7 +246,7 @@ test('derive(): per-counter start values (sign 2^31-k; zero int32 -k / float64 2
                 const arith = ARITH(name, r.counter);
                 const want = startWant(arith, phase, k);
                 assert.equal(d.rewrites.find((x) => x.counter === r.counter).arith, arith, name + '/' + phase + ' ' + r.counter + ' arith class');
-                const m = new RegExp(escRe(r.lhs) + ' = (-?\\d+);').exec(d.text);
+                const m = new RegExp(escRe(lhsIn(src, r)) + ' = (-?\\d+);').exec(d.text);
                 assert.ok(m, name + '/' + phase + ' ' + r.counter + ' initializer rewritten');
                 assert.equal(Number(m[1]), want, name + '/' + phase + ' ' + r.counter + ' start');
             }
@@ -266,8 +280,30 @@ test('derive(): an anchor removed or duplicated throws SoakConfigError on BOTH k
     for (const [name, src] of KERNELS) {
         assert.doesNotThrow(() => derive(src, { phase: 'sign', k: 8 }), name + ' intact');
         for (const r of present(src)) {
-            assert.ok(thrownConfig(() => derive(src.replace(r.anchor, ''), { phase: 'sign', k: 8 })), name + ' removed ' + r.counter);
-            assert.ok(thrownConfig(() => derive(src + '\n' + r.anchor + '\n', { phase: 'sign', k: 8 })), name + ' duplicated ' + r.counter);
+            assert.ok(thrownConfig(() => derive(src.replace(anchorIn(src, r), ''), { phase: 'sign', k: 8 })), name + ' removed ' + r.counter);
+            assert.ok(thrownConfig(() => derive(src + '\n' + anchorIn(src, r) + '\n', { phase: 'sign', k: 8 })), name + ' duplicated ' + r.counter);
+        }
+    }
+});
+
+test('derive() MUST-FAIL mixed spelling: one of the five counters in the other kernel\'s spelling throws, on both kernels', () => {
+    for (const [name, src] of KERNELS) {
+        const [own, other] = KEYWORD[name];
+        for (const [counter, init] of FIVE) {
+            assert.equal(countOf(src, own + init), 1, 'precondition: ' + name + ' ' + own + init);
+            const msg = configMsg(() => derive(src.replace(own + init, other + init), { phase: 'sign', k: 8 }));
+            assert.match(msg, /^NEARWRAP: mixed spelling: /, name + ' ' + counter);
+            assert.ok(msg.includes(other + counter), name + ' names ' + other + counter + ': ' + msg);
+        }
+    }
+});
+
+test('derive() MUST-FAIL 1 + 1: a kernel that also carries the other spelling of one counter is a stale anchor with 2 matches', () => {
+    for (const [name, src] of KERNELS) {
+        const other = KEYWORD[name][1];
+        for (const [counter, init] of FIVE) {
+            const msg = configMsg(() => derive(src + '\n' + other + init + '\n', { phase: 'sign', k: 8 }));
+            assert.ok(msg.startsWith('NEARWRAP: stale anchor: 2 matches: "var ' + init + '" (both spellings: 1 live, 1 frozen "let ' + counter + '")'), name + ': ' + msg);
         }
     }
 });
@@ -359,6 +395,20 @@ test('mask30 fail-closed (SYN): an unrecognised evalCount bump spelling (step 2,
     const i32 = derive(SYN.replace(MASK30_BUMP, 'evalCount = (evalCount + 1) | 0;'), { phase: 'sign', k: 8 }).rewrites.find((r) => r.counter === 'evalCount');
     assert.equal(i32.arith, 'int32');
     assert.equal(mask30Witness(Number(i32.to), 8), false, 'an unmasked counter never gets a mask30 start');
+});
+
+test('evalCount alone is exempt from the one-spelling rule, and only as `let` (SYN derives; SYN with one required counter in `let` does not; `var evalCount` is a stale census)', () => {
+    assert.equal(countOf(SYN, 'let evalCount = 0;'), 1, 'precondition: SYN carries evalCount in `let`, the five in `var`');
+    assert.equal(derive(SYN, { phase: 'sign', k: 8 }).rewrites.length, 7);
+    for (const [counter, init] of FIVE) {
+        assert.equal(countOf(SYN, 'var ' + init), 1, 'precondition: var ' + init);
+        const msg = configMsg(() => derive(SYN.replace('var ' + init, 'let ' + init), { phase: 'sign', k: 8 }));
+        assert.match(msg, /^NEARWRAP: mixed spelling: /, counter);
+        assert.ok(msg.includes('let ' + counter), msg);
+        assert.ok(!msg.includes('evalCount'), 'evalCount takes no part: ' + msg);
+    }
+    assert.match(configMsg(() => derive(SYN.replace('let evalCount = 0;', 'var evalCount = 0;'), { phase: 'sign', k: 8 })),
+        /^NEARWRAP: stale census: evalCount appears 3 time\(s\) but its initializer anchor is missing: "let evalCount = 0;"/);
 });
 
 /* ---- spinVersion ------------------------------------------------------------------------------------ */

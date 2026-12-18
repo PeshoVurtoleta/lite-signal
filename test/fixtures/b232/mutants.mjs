@@ -1,12 +1,12 @@
 // mutants.mjs -- b232 (D-b231-1): the six pinned-slot engine mutants (+ b245 XA6: the four NODEC-normal), as count-checked text
-// edits of the LIVE Signal.js. The b232 edit definitions are copied verbatim from .handoff/b228/mutants/mutants.mjs (rows
+// edits of the LIVE Signal.js. The b232 edit definitions are copied verbatim (DECC_F in the r1 FLAG spelling) from .handoff/b228/mutants/mutants.mjs (rows
 // RE/RC/FE/FC-NODEC-catch, UO-SOLATE, H18-NOFLAGS). Every edit is count-checked: a wrong match count THROWS (the row that asked
 // for the mutant FAILS, never skips).
 import { mkdtempSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
-const DECC_F = "} catch (e) { armDepth--; node.flags &= ~FLAG_COMPUTING; throw e; }", DECC_R = "armDepth--;   // R1bNZ: throw exit";
+const DECC_F = "} catch (e) { armDepth--; node.flags &= ~8 /* FLAG_COMPUTING */; throw e; }", DECC_R = "armDepth--;   // R1bNZ: throw exit";
 // b245 XA6 (D-b240-7, ON-7): the four NODEC-normal edits, nth of 4 normal-exit decrements in source order (FE firstRunCleanupE,
 // FC firstRunCleanupC, RE rerunCleanupEffect, RC rerunCleanupComputed); same edits as .handoff/b245/xa6/probe/run-e.mjs stage().
 const DECN_R = "armDepth--;   // R1bNZ: normal exit", DECN_T = "void 0;   // R1bNZ: normal exit";
@@ -17,8 +17,8 @@ const E = (from, to, count = 1, nth) => ({ from, to, count, nth });
 export const MUT = {
     "RE-NODEC-catch": [E(DECC_R, "void 0;   // R1bNZ: throw exit", 2, 1)],
     "RC-NODEC-catch": [E(DECC_R, "void 0;   // R1bNZ: throw exit", 2, 2)],
-    "FE-NODEC-catch": [E(DECC_F, "} catch (e) { node.flags &= ~FLAG_COMPUTING; throw e; }", 2, 1)],
-    "FC-NODEC-catch": [E(DECC_F, "} catch (e) { node.flags &= ~FLAG_COMPUTING; throw e; }", 2, 2)],
+    "FE-NODEC-catch": [E(DECC_F, "} catch (e) { node.flags &= ~8 /* FLAG_COMPUTING */; throw e; }", 2, 1)],
+    "FC-NODEC-catch": [E(DECC_F, "} catch (e) { node.flags &= ~8 /* FLAG_COMPUTING */; throw e; }", 2, 2)],
     "FE-NODEC-normal": [E(DECN_R, DECN_T, 4, 1)],
     "FC-NODEC-normal": [E(DECN_R, DECN_T, 4, 2)],
     "RE-NODEC-normal": [E(DECN_R, DECN_T, 4, 3)],

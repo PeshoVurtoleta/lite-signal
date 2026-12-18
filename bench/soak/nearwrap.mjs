@@ -133,18 +133,20 @@ function entry(o) {
 
 /**
  * The census counters (TASK 1). Each entry rewrites ONE initializer: `anchor` (= lhs + ' = ' + init + ';') must
- * occur exactly once (0 or 2+ -> SoakConfigError) and becomes lhs + ' = ' + start + ';'. `required: false`
+ * occur exactly once (0 or 2+ -> SoakConfigError) and becomes lhs + ' = ' + start + ';'. An entry with `lhsFrozen`
+ * has two spellings, the live engine's (`lhs`) and the frozen pre-r1 kernels' (`lhsFrozen`): they count together, the
+ * matched one is written back, and a kernel uses one spelling for all of these entries. `required: false`
  * (evalCount; headpatched only since AUD-E2 / D-AUD-3) may be absent from a kernel, but only if its identifier appears NOWHERE in the source; a kernel that uses the counter without the anchor
  * is a stale census, not a skip. The bump witnesses decide int32 / float64 / mask30: exactly one class must be present.
  */
 export const REWRITES = Object.freeze([
-    entry({ counter: 'globalVersion', required: true, lhs: 'let globalVersion', init: '1', ident: 'globalVersion', bumps: bumps('globalVersion') }),
-    entry({ counter: 'batchEpoch', required: true, lhs: 'let batchEpoch', init: '1', ident: 'batchEpoch', bumps: bumps('batchEpoch') }),
-    entry({ counter: 'nodeSeq', required: true, lhs: 'let nodeSeq', init: '1 | 0', ident: 'nodeSeq', bumps: bumps('nodeSeq') }),
+    entry({ counter: 'globalVersion', required: true, lhs: 'var globalVersion', lhsFrozen: 'let globalVersion', init: '1', ident: 'globalVersion', bumps: bumps('globalVersion') }),
+    entry({ counter: 'batchEpoch', required: true, lhs: 'var batchEpoch', lhsFrozen: 'let batchEpoch', init: '1', ident: 'batchEpoch', bumps: bumps('batchEpoch') }),
+    entry({ counter: 'nodeSeq', required: true, lhs: 'var nodeSeq', lhsFrozen: 'let nodeSeq', init: '1 | 0', ident: 'nodeSeq', bumps: bumps('nodeSeq') }),
     // FIX-R: headpatched float64 `++`; the tree's mask30 (A3, b108) left with AUD-E2 / D-AUD-3; a kernel without it must not name it at all
     entry({ counter: 'evalCount', required: false, lhs: 'let evalCount', init: '0', ident: 'evalCount', bumps: bumps('evalCount') }),
-    entry({ counter: 'statTotalAllocations', required: true, lhs: 'let statTotalAllocations', init: '0', ident: 'statTotalAllocations', bumps: bumps('statTotalAllocations') }),
-    entry({ counter: 'statTotalDisposals', required: true, lhs: 'let statTotalDisposals', init: '0', ident: 'statTotalDisposals', bumps: bumps('statTotalDisposals') }),
+    entry({ counter: 'statTotalAllocations', required: true, lhs: 'var statTotalAllocations', lhsFrozen: 'let statTotalAllocations', init: '0', ident: 'statTotalAllocations', bumps: bumps('statTotalAllocations') }),
+    entry({ counter: 'statTotalDisposals', required: true, lhs: 'var statTotalDisposals', lhsFrozen: 'let statTotalDisposals', init: '0', ident: 'statTotalDisposals', bumps: bumps('statTotalDisposals') }),
     // gen lives on nodes: the rewrite targets the ReactiveNode constructor (its doc line pins the site).
     // Bump sites: disposeNode `node.gen`, destroy `n.gen`.
     entry({
@@ -179,6 +181,21 @@ function countIdent(src, ident) {
     return n;
 }
 
+/** The initializer text of `rw` with the spelling `lhs`. */
+function anchorOf(rw, lhs) { return lhs + ' = ' + rw.init + ';'; }
+
+/** Which lhs of `rw` the source carries: `rw.lhs`, `rw.lhsFrozen`, or null when neither initializer is there.
+ *  Both spellings count together: 2+ matches (2+0, 0+2, 1+1) throw SoakConfigError, never a pick. */
+export function lhsIn(src, rw) {
+    const live = occurrences(src, rw.anchor).length;
+    const frozen = rw.lhsFrozen === undefined ? 0 : occurrences(src, anchorOf(rw, rw.lhsFrozen)).length;
+    if (live + frozen > 1) {
+        fail('stale anchor: ' + (live + frozen) + ' matches: ' + JSON.stringify(rw.anchor.slice(0, 60)) +
+            (live !== 0 && frozen !== 0 ? ' (both spellings: ' + live + ' live, ' + frozen + ' frozen ' + JSON.stringify(rw.lhsFrozen) + ')' : ''));
+    }
+    return live === 1 ? rw.lhs : frozen === 1 ? rw.lhsFrozen : null;
+}
+
 function arithOf(src, rw) {
     const has = (list) => list.some((tok) => occurrences(src, tok).length !== 0);
     const found = ARITHS.filter((a) => has(rw.bumps[a]));
@@ -210,9 +227,9 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 /**
  * Derive the NEARWRAP kernel text from a base Signal.js source. Every applicable REWRITES anchor must occur
- * exactly once in `src` (counted against the ORIGINAL source, like _mustfail.mjs patchAll; replacements never
- * see each other's output); spans never overlap. The replacement only changes the initializer literal, so the
- * derived text has the base's line numbers.
+ * exactly once in `src`, both spellings together (lhsIn; counted against the ORIGINAL source, like _mustfail.mjs
+ * patchAll; replacements never see each other's output); spans never overlap. The replacement only changes the
+ * initializer literal, so the derived text has the base's line numbers.
  * -> { text, rewrites: [{counter, arith, line, from, to}] (REWRITES order; line = the rewritten line, 1-based),
  *      baseSha256, derivedSha256 } (sha256 hex of the utf8 base and derived texts)
  */
@@ -221,24 +238,26 @@ export function derive(src, opts) {
     const { phase, k } = readOpts(opts);
     const missed = uncensused(src);
     if (missed.length !== 0) fail('stale census: int32 counter(s) outside REWRITES and BOUNDED: ' + missed.join(', '));
-    const spans = [], rewrites = [];
+    const spans = [], rewrites = [], live = [], frozen = [];
     for (const rw of REWRITES) {
-        const anchor = rw.anchor;
-        const at = occurrences(src, anchor);
-        if (at.length === 0 && !rw.required) {
+        const lhs = lhsIn(src, rw);
+        if (lhs === null && !rw.required) {
             const uses = countIdent(src, rw.ident);
-            if (uses !== 0) fail('stale census: ' + rw.counter + ' appears ' + uses + ' time(s) but its initializer anchor is missing: ' + JSON.stringify(anchor.slice(0, 60)));
+            if (uses !== 0) fail('stale census: ' + rw.counter + ' appears ' + uses + ' time(s) but its initializer anchor is missing: ' + JSON.stringify(rw.anchor.slice(0, 60)));
             continue;
         }
-        if (at.length !== 1) fail('stale anchor: ' + at.length + ' matches: ' + JSON.stringify(anchor.slice(0, 60)));
+        if (lhs === null) fail('stale anchor: 0 matches: ' + JSON.stringify(rw.anchor.slice(0, 60)));
+        if (rw.lhsFrozen !== undefined) (lhs === rw.lhs ? live : frozen).push(lhs);
+        const anchor = anchorOf(rw, lhs);
         const arith = arithOf(src, rw);
         const start = String(startOf(arith, phase, k));
-        const from = at[0];
+        const from = src.indexOf(anchor);
         let line = 1;
-        for (let i = src.indexOf('\n'); i !== -1 && i < from + rw.lhs.lastIndexOf('\n') + 1; i = src.indexOf('\n', i + 1)) line++;
-        spans.push({ from, to: from + anchor.length, repl: rw.lhs + ' = ' + start + ';' });
+        for (let i = src.indexOf('\n'); i !== -1 && i < from + lhs.lastIndexOf('\n') + 1; i = src.indexOf('\n', i + 1)) line++;
+        spans.push({ from, to: from + anchor.length, repl: lhs + ' = ' + start + ';' });
         rewrites.push({ counter: rw.counter, arith, line, from: rw.init, to: start });
     }
+    if (live.length !== 0 && frozen.length !== 0) fail('mixed spelling: a kernel spells all its two-spelling counters one way, got ' + live.join(', ') + ' and ' + frozen.join(', '));
     spans.sort((a, b) => a.from - b.from);
     for (let i = 1; i < spans.length; i++) {
         if (spans[i].from < spans[i - 1].to) fail('overlapping anchors at offsets ' + spans[i - 1].from + ' and ' + spans[i].from);

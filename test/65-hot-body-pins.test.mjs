@@ -54,19 +54,22 @@ const SRC = readFileSync(KPATH, 'utf8');
 // compiled by that driver (not measured here).
 // executeEffect + disposeNode re-pinned on 29731ff9 (b230 U3-PIN TASK 0: comment literal, bytecode unchanged; bcdiff3 84068786 ->
 // 29731ff9 changed []; other 12 unchanged).
+// flushEffects + executeEffect + createNode + disposeNode + effectTail + pullComputed + refreshComputed + readComputed re-pinned on
+// 1ba7a831 (r1 var / FLAG re-pin, 1.6.1 B-P1: each FLAG_X -> `<d> /* FLAG_X */`, byte delta == 8a + 9b + 10c per body,
+// .handoff/r1-var-flag/p/pins/hot-body.txt; other 6 unchanged).
 const PINS = {
-    flushEffects: { sha16: '2164529b22a4d84d', bytes: 2530 },
-    executeEffect: { sha16: '03d2194bf1a25b54', bytes: 4539 },
-    createNode: { sha16: '7a8c545056853c6a', bytes: 3780 },
+    flushEffects: { sha16: '0cb9f5f5324b0990', bytes: 2546 },
+    executeEffect: { sha16: '6f0c554671c467c1', bytes: 4580 },
+    createNode: { sha16: '445ea19c7f592a89', bytes: 3796 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
-    disposeNode: { sha16: 'fd469f71af0b9af0', bytes: 7401 },
-    effectTail: { sha16: '874fc449501aca31', bytes: 136 },
-    pullComputed: { sha16: '115db3c64068c3bc', bytes: 354 },
-    refreshComputed: { sha16: 'aa9812dc2c4ba8b8', bytes: 5563 },
+    disposeNode: { sha16: '705662f8ca1aa494', bytes: 7450 },
+    effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
+    pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
+    refreshComputed: { sha16: '08c749551d1dc704', bytes: 5631 },
     boxGet: { sha16: '2938d89e667b9f07', bytes: 640 },
     boxComputedGet: { sha16: '5940c249c8717ecf', bytes: 618 },
     readSignal: { sha16: 'bb06aefbf682ef8f', bytes: 605 },
-    readComputed: { sha16: '75ea16932f83f176', bytes: 1006 },
+    readComputed: { sha16: '9927c9561ff527fc', bytes: 1015 },
     allocateLink: { sha16: 'e3e657b390cc8d35', bytes: 5017 },
     freeLink: { sha16: '435bb8915b1e8b95', bytes: 1550 },
 };
