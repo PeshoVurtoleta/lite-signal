@@ -1,0 +1,80 @@
+# inlining-census.yml -- lite-signal test/128 inlining-decision census per (os, node) (U-17 C1, PLAN-census-and-ab Rung 4).
+# REPORTED only: no gate, no pin, dispatch-only. A job is green whenever the census completed (its findings are data); it is red
+# only when the census script itself failed (drift guard vs test/128, fixture sha, crash).
+# One job = test/fixtures/inlining-decisions/census.mjs on the fixture 1ba7a831, the historical da5ddb86 and the test/128 pad control:
+# the 4 cells (hot118 / effect x TurboFan / Maglev) x 3 runs under test/128's flags, every child wrapped with a completion line (a run
+# without it is VOID: recorded, never dropped), plus the node / V8 / os facts and the --v8-options inlining caps + Turbolev defaults.
+# When --turbolev or --turbolev-future is default-on (node latest), every TurboFan cell is labelled "void under Turbolev".
+# When that state cannot be read (--v8-options failed or unparsed), every TurboFan cell is labelled "Turbolev state UNKNOWN: unverified".
+# The artifacts feed the C3 ruling (Q-HB-9) per node: BIND (a test/128 pin entry), REPORT (print, skip) or DROP the cell there.
+
+name: inlining-census
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: inlining-census-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  census:
+    name: census (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+        node:
+          - '22'
+          - '24'
+          - '26.8.2'
+          - '26'
+          - 'latest'
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+      - name: node facts
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+          MATRIX_NODE: ${{ matrix.node }}
+        run: |
+          out="$RUNNER_TEMP/inlining-census"
+          mkdir -p "$out"
+          node --v8-options > "$out/v8-options.txt"
+          {
+            echo "matrix: os=$MATRIX_OS node=$MATRIX_NODE"
+            echo "node --version: $(node --version)"
+            echo "process.versions.v8: $(node -p process.versions.v8)"
+            echo "os/arch: $(node -p 'process.platform + " " + process.arch') (runner $RUNNER_OS $RUNNER_ARCH)"
+            echo "uname: $(uname -a)"
+            echo "--v8-options (inlining caps, maglev, turbolev, turbolev-future; each with its default line):"
+            grep -A1 -E '^ *--(maglev|turbolev|turbolev-future|max-inlined-bytecode-size[a-z-]*|max-maglev-inlined-bytecode-size[a-z-]*) \(' "$out/v8-options.txt" || echo "(no matching flag lines)"
+          } | tee "$out/node-facts.txt"
+      - name: census
+        run: node test/fixtures/inlining-decisions/census.mjs "$RUNNER_TEMP/inlining-census"
+      - name: upload census
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inlining-census-${{ matrix.os }}-node-${{ matrix.node }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/inlining-census/
+          retention-days: 14
+          if-no-files-found: error

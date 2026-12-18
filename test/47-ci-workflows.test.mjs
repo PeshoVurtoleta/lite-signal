@@ -8,6 +8,9 @@
  * problem strings "Cn: ...", and (3) tests: the parser, the real files (must be [] -- RED on HEAD while the files
  * are missing: that is this gate's teeth, assertion A1), a clean in-test fixture pair, and one doctored copy per
  * check that must name exactly its own family.
+ * REPORTED file (U-17 C1, owner U-17): .github/workflows/inlining-census.yml is REPORTED-only (dispatch-only census, no gate),
+ * sha-pinned in WORKFLOW_PINS (C19) and required (C1); its only semantic checks are `on:` exactly workflow_dispatch (C13)
+ * and `permissions:` exactly contents: read with no job-level permission beyond read (C5), parsed by the same fail-closed parser (PARSE on failure).
  *
  * Assumptions where the spec is silent (everything else is strict):
  *  - The ptree step is the step with `id: ptree`; its `run:` text is run through `bash -eo pipefail` (the GitHub
@@ -216,6 +219,8 @@ export function parseYaml(text) {
 // ---------------------------------------------------------------------------------------------------------------
 
 const EXPECTED_FILES = ['ci.yml', 'soak-nightly.yml'];
+// U-17 C1: REPORTED-only workflows (no gate), owner U-17; required (C1), sha-pinned (C19), judged only by C5 / C13 below.
+const REPORTED_FILES = ['inlining-census.yml'];
 const EXPECTED_JOBS = { 'ci.yml': ['gates', 'test'], 'soak-nightly.yml': ['burn-in', 'teeth', 'teeth-long'] };
 // D-b181-2: the ci test job runs the unit suite twice (plain, then the gc tier), hence 45; gates stays 30.
 const BUDGET = { 'ci.yml': { test: 45, gates: 30 }, 'soak-nightly.yml': { 'burn-in': 180, teeth: 60, 'teeth-long': 120 } };
@@ -284,11 +289,12 @@ const TOP_KEYS = ['name', 'on', 'permissions', 'defaults', 'env', 'concurrency',
 const JOB_KEYS = ['name', 'runs-on', 'timeout-minutes', 'strategy', 'env', 'steps', 'if', 'continue-on-error'];
 const STEP_KEYS = ['name', 'id', 'if', 'uses', 'with', 'run', 'env', 'timeout-minutes', 'continue-on-error', 'shell'];
 const WARN_RE = /^echo "::warning::[^"$`\\\n]*"$/;
-// sha256 of the two real workflow files (11e). Any workflow edit turns the real-files test red until a REVIEWED test/47 edit
+// sha256 of the real workflow files (11e; inlining-census.yml = the U-17 REPORTED census). Any workflow edit turns the real-files test red until a REVIEWED test/47 edit
 // re-pins these (same policy as SCRIPT_PINS); the semantic checks C1-C18 then judge the new content.
 const WORKFLOW_PINS = {
     'ci.yml': '60caac7e7bffe97b9ee9e5afeee72e300c9e88b4fe8630e89576d6ef67685733',
     'soak-nightly.yml': '899d4af6a81bbd31aec41c0d143978db35c03408ff78b0a421722e5a2796c8fe',
+    'inlining-census.yml': '080d9c22e6ff98c69af06888cbb51ddf52aaeb30e4d825539d332dfc32af8f1a',
 };
 const sha256 = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
 const SOAK_OUT_PIN = { 'ci.yml': '${{ runner.temp }}/soak-out/smoke.jsonl', 'soak-nightly.yml': '${{ runner.temp }}/soak-out/burn-in.jsonl' };
@@ -484,8 +490,8 @@ export function workflowProblems(files, opts = {}) {
     const version = 'version' in opts ? opts.version : PKG.version;
     const P = [];
     const names = Object.keys(files).sort();
-    for (const n of EXPECTED_FILES) if (!names.includes(n)) P.push('C1: missing workflow file ' + n);
-    for (const n of names) if (!EXPECTED_FILES.includes(n)) P.push('C1: unexpected workflow file ' + n);
+    for (const n of [...EXPECTED_FILES, ...REPORTED_FILES]) if (!names.includes(n)) P.push('C1: missing workflow file ' + n);
+    for (const n of names) if (!EXPECTED_FILES.includes(n) && !REPORTED_FILES.includes(n)) P.push('C1: unexpected workflow file ' + n);
     for (const n of names) if (/pull_request_target/.test(String(files[n]))) P.push('C13: pull_request_target in ' + n);
 
     for (const [k, v] of Object.entries(SCRIPT_PINS)) if (scripts[k] !== v) P.push('C8: package.json script ' + k + ' is ' + JSON.stringify(scripts[k]) + ', pinned ' + JSON.stringify(v));
@@ -496,6 +502,16 @@ export function workflowProblems(files, opts = {}) {
         if (!(n in files)) continue;
         try { docs[n] = parseYaml(files[n]); if (!isObj(docs[n])) throw new Error('top level is not a mapping'); }
         catch (e) { P.push('PARSE: ' + n + ': ' + e.message); }
+    }
+    // U-17 C1: a REPORTED file is exactly dispatch-only (C13) with read-only contents (C5); nothing else about it is judged.
+    for (const n of REPORTED_FILES) {
+        if (!(n in files)) continue;
+        let d;
+        try { d = parseYaml(files[n]); if (!isObj(d)) throw new Error('top level is not a mapping'); }
+        catch (e) { P.push('PARSE: ' + n + ': ' + e.message); continue; }
+        if (!isObj(d.on) || Object.keys(d.on).join() !== 'workflow_dispatch' || d.on.workflow_dispatch !== null) P.push('C13: ' + n + ': on must be exactly workflow_dispatch (REPORTED-only)');
+        if (!isObj(d.permissions) || Object.keys(d.permissions).join() !== 'contents' || d.permissions.contents !== 'read') P.push('C5: ' + n + ': permissions must be exactly contents: read');
+        if (isObj(d.jobs)) for (const [jn, job] of Object.entries(d.jobs)) if (isObj(job) && 'permissions' in job && !(isObj(job.permissions) && Object.values(job.permissions).every((v) => v === 'read'))) P.push('C5: ' + n + ': job ' + jn + ' permissions beyond read');
     }
     const ptrees = {};
     for (const n of Object.keys(docs)) {
@@ -954,6 +970,8 @@ const PTREE_STEP = `      - id: ptree
         run: |
 ${ind(PTREE, 10)}`;
 
+// U-17 C1: a minimal clean REPORTED census workflow (only C1 / C5 / C13 / C19 judge it).
+const CENSUS_FX = 'name: inlining-census\non:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  census:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node test/fixtures/inlining-decisions/census.mjs out\n';
 function fixture() {
     const ci = `name: ci
 on:
@@ -1131,7 +1149,7 @@ ${NT_CHECKOUT}${SETUP('${{ env.PIN_NODE }}')}      - name: install
           name: teeth-long
           path: \${{ runner.temp }}/teeth-long
 `;
-    return { 'ci.yml': ci, 'soak-nightly.yml': nightly };
+    return { 'ci.yml': ci, 'soak-nightly.yml': nightly, 'inlining-census.yml': CENSUS_FX };
 }
 
 /** Exactly-once anchor (or exactly `count` times): 0 or wrong count throws, so a stale mutation cannot pass silently. */
@@ -1201,8 +1219,8 @@ const CASES = [
     ['C9', 'burn-in soak step loses its continue-on-error', (f) => withFile(f, NT, (t) => rep(t, "        continue-on-error: ${{ steps.ptree.outputs.gap == 'true' }}\n", ''))],
     ['C9', 'job-level continue-on-error', (f) => withFile(f, NT, (t) => rep(t, '  teeth:\n    runs-on: ubuntu-latest\n', '  teeth:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n'))],
     ['C9', 'ptree snippet differs between files', (f) => withFile(f, CI, (t) => rep(t, GAPLINE, GAPLINE + ' // x'))],
-    ['C9', 'ptree meaning: gap never true (both files)', (f) => ({ [CI]: rep(f[CI], GAPLINE, GAPLINE.replace(';', ' && false;')), [NT]: rep(f[NT], GAPLINE, GAPLINE.replace(';', ' && false;')) })],
-    ['C9', 'ptree meaning: fail-open when GAPS is missing (both files)', (f) => ({ [CI]: rep(f[CI], THROWLINE, '').replace('keys(GAPS)', 'keys(GAPS || {})'), [NT]: rep(f[NT], THROWLINE, '').replace('keys(GAPS)', 'keys(GAPS || {})') })],
+    ['C9', 'ptree meaning: gap never true (both files)', (f) => ({ ...f, [CI]: rep(f[CI], GAPLINE, GAPLINE.replace(';', ' && false;')), [NT]: rep(f[NT], GAPLINE, GAPLINE.replace(';', ' && false;')) })],
+    ['C9', 'ptree meaning: fail-open when GAPS is missing (both files)', (f) => ({ ...f, [CI]: rep(f[CI], THROWLINE, '').replace('keys(GAPS)', 'keys(GAPS || {})'), [NT]: rep(f[NT], THROWLINE, '').replace('keys(GAPS)', 'keys(GAPS || {})') })],
     ['C9', 'ptree step id missing in ci', (f) => withFile(f, CI, (t) => rep(t, '      - id: ptree\n', '      - name: probe\n'))],
     ['C10', 'ci upload without if: always()', (f) => withFile(f, CI, (t) => rep(t, '        if: always()\n        with:\n          name: smoke\n', '        with:\n          name: smoke\n'))],
     ['C10', 'burn-in upload if-no-files-found warn', (f) => withFile(f, NT, (t) => rep(t, 'if-no-files-found: error', 'if-no-files-found: warn'))],
@@ -1409,6 +1427,29 @@ for (const [label, file, mutate, want, msg] of REAL_B3_CASES) {
         const real = loadReal();
         assert.deepEqual(workflowProblems(real), [], 'real files must be clean first');
         const p = workflowProblems(withFile(real, file, mutate));
+        assert.deepEqual(families(p), want, JSON.stringify(p));
+        assert.ok(p.some((x) => msg.test(x)), 'expected ' + msg + ', got: ' + JSON.stringify(p));
+    });
+}
+
+// U-17 C1: mutants of the REAL tree around the REPORTED census workflow. Each names its exact family AND message.
+const CEN = 'inlining-census.yml';
+const REAL_REPORTED_CASES = [
+    ['unknown x.yml beside the real files', (r) => ({ ...r, 'x.yml': 'name: x\n' }), false, ['C1'], /^C1: unexpected workflow file x\.yml$/],
+    ['census file missing (required)', (r) => { const g = { ...r }; delete g[CEN]; return g; }, false, ['C1'], /^C1: missing workflow file inlining-census\.yml$/],
+    ['census changed by one byte', (r) => withFile(r, CEN, (t) => t + ' '), true, ['C19'], /^C19: inlining-census\.yml sha256 /],
+    ['census gains a push: trigger', (r) => withFile(r, CEN, (t) => rep(t, 'on:\n  workflow_dispatch:\n', 'on:\n  workflow_dispatch:\n  push:\n')), false, ['C13'], /^C13: inlining-census\.yml: on must be exactly workflow_dispatch/],
+    ['census permissions contents: write', (r) => withFile(r, CEN, (t) => rep(t, '  contents: read\n', '  contents: write\n')), false, ['C5'], /^C5: inlining-census\.yml: permissions must be exactly contents: read$/],
+];
+REAL_REPORTED_CASES.push(['census job-level permissions contents: write', (r) => withFile(r, CEN, (t) => rep(t, '    runs-on: ${{ matrix.os }}\n', '    runs-on: ${{ matrix.os }}\n    permissions:\n      contents: write\n')), false, ['C5'], /^C5: inlining-census\.yml: job census permissions beyond read$/]);
+REAL_REPORTED_CASES.push(['census permissions gain actions: write', (r) => withFile(r, CEN, (t) => rep(t, '  contents: read\n', '  contents: read\n  actions: write\n')), false, ['C5'], /^C5: inlining-census\.yml: permissions must be exactly contents: read$/]);
+REAL_REPORTED_CASES.push(['census workflow_dispatch gains inputs', (r) => withFile(r, CEN, (t) => rep(t, 'on:\n  workflow_dispatch:\n', 'on:\n  workflow_dispatch:\n    inputs:\n      x:\n        type: string\n')), false, ['C13'], /^C13: inlining-census\.yml: on must be exactly workflow_dispatch/]);
+for (const [label, mutate, pinned, want, msg] of REAL_REPORTED_CASES) {
+    test('must-fail (real tree, U-17 REPORTED census): ' + label, () => {
+        const real = loadReal();
+        assert.ok(CEN in real, CEN + ' missing from the real tree');
+        assert.deepEqual(workflowProblems(real, { pins: WORKFLOW_PINS }), [], 'real files must be clean first');
+        const p = workflowProblems(mutate(real), pinned ? { pins: WORKFLOW_PINS } : {});
         assert.deepEqual(families(p), want, JSON.stringify(p));
         assert.ok(p.some((x) => msg.test(x)), 'expected ' + msg + ', got: ' + JSON.stringify(p));
     });
