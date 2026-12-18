@@ -48,7 +48,8 @@ const CENSUS = {   // source -> [texts, pairs]
 };
 // Texts that add or drop FLAG tokens on purpose: text name -> [index of the token line in LIVE, LIVE's names, the text's names].
 // instrF splits the catch tail's QUEUED clear into a counted test plus the clear, on one line.
-const IF_TAIL = [44, ['FLAG_QUEUED'], ['FLAG_QUEUED', 'FLAG_QUEUED']];
+// F-GL-1 B23 (cb17aa7c): the runQueuedOwners call line is a new token line before the catch tail: #44 -> #45.
+const IF_TAIL = [45, ['FLAG_QUEUED'], ['FLAG_QUEUED', 'FLAG_QUEUED']];
 const TOKEN_EDITS = {
     'instr If/': IF_TAIL, 'instr If/CTLIMM': IF_TAIL, 'instr If/CTLEARLY': IF_TAIL, 'instr If/CTLEIMM': IF_TAIL,
     'instr If/CTLSRUN': IF_TAIL, 'instr If/CTLR0c': IF_TAIL, 'instr If/CTLR7': IF_TAIL, 'instr If/CTLSNEST': IF_TAIL,
@@ -300,7 +301,7 @@ test('141 A0: LIVE is clean; the flag table and the 41 names agree with LIVE and
     assert.equal(DECL_LINES.length, 12);
     assert.deepEqual(Object.fromEntries(DECLARED), TABLE);
     const M = model(LIVE);
-    assert.equal(M.tokenLines.length, 83, 'lines of LIVE that hold an annotated token');
+    assert.equal(M.tokenLines.length, 87, 'lines of LIVE that hold an annotated token');   // F-GL-1 B23: 83 -> 87 (call line + 3 runQueuedOwners lines)
     const vars = registryTokens(M.code, M.b).filter((t) => t.kw === 'var').map((t) => /^var ([\w$]+)/.exec(M.code.slice(t.idx, t.idx + 60))[1]);
     assert.deepEqual(vars.concat('defaultRegistry'), NAMES);
     const t140 = './140-registry-var-pins.test.mjs';
@@ -405,7 +406,7 @@ function plant(from, to, n = 1) {
     return { text: LIVE.replace(from, () => to), L, i: lines.filter((l) => /\d \/\* FLAG_[A-Z_]+ \*\//.test(l)).length };
 }
 const THUNK = 'node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0';
-const b3msg = (p, got, lines = 83) => 'b3 token line #' + p.i + ': ' + got + ' != FLAG_EFFECT (' + lines + ' lines, want 83)';
+const b3msg = (p, got, lines = 87) => 'b3 token line #' + p.i + ': ' + got + ' != FLAG_EFFECT (' + lines + ' lines, want 87)';
 
 test('141 F1: a wrong decimal, a wrong name, both, and a misshapen annotation are red', () => {
     let p = plant(THUNK, THUNK.replace('2 /*', '4 /*'));
@@ -424,13 +425,14 @@ test('141 F1: a wrong decimal, a wrong name, both, and a misshapen annotation ar
 test('141 F2: a bare FLAG_ name, a changed declaration line, a dropped token and a moved token are red', () => {
     let p = plant(THUNK, THUNK.replace('2 /* FLAG_EFFECT */', 'FLAG_EFFECT'));
     const next = model(LIVE).tokenLines[p.i + 1].join('+');
-    assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_EFFECT', b3msg(p, next, 82)]);
+    assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_EFFECT', b3msg(p, next, 86)]);
     p = plant(THUNK, THUNK.replace('2 /* FLAG_EFFECT */', '2'));
-    assert.deepEqual(checkText(p.text), [b3msg(p, next, 82)]);
+    assert.deepEqual(checkText(p.text), [b3msg(p, next, 86)]);
     p = plant(THUNK, THUNK.replace('!== 0', '!== 0 /* x */ && 2 /* FLAG_EFFECT */'));
     assert.deepEqual(checkText(p.text), [b3msg(p, 'FLAG_EFFECT+FLAG_EFFECT')]);
-    p = plant('\n                node = createNode(undefined, 2 /* FLAG_EFFECT */);', '\n                node = createNode(undefined, 2);');   // the last token line
-    assert.deepEqual(checkText(p.text), ['b3 token line #82: undefined != FLAG_EFFECT (82 lines, want 83)']);
+    // F-GL-1 B23: the last token line is now runQueuedOwners' catch QUEUED clear (#86; createNode's FLAG_EFFECT line is #83)
+    p = plant('\n                if (o.gen === og && o.evalVersion !== 0) o.flags &= ~4 /* FLAG_QUEUED */;', '\n                if (o.gen === og && o.evalVersion !== 0) o.flags &= ~4;');   // the last token line
+    assert.deepEqual(checkText(p.text), ['b3 token line #86: undefined != FLAG_QUEUED (86 lines, want 87)']);
     p = plant('const FLAG_QUEUED = 1 << 2;', 'const FLAG_QUEUED = 1 << 3;');
     assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_QUEUED', 'b2 declaration lines 11 != 12']);
 });
@@ -446,8 +448,8 @@ test('141 F3: `let`, a missing and a doubled declaration of an r1 binding are re
 test('141 F4: a no-op text, an unused or wrong token edit and a text the lexer refuses are red', () => {
     assert.deepEqual(checkNoop(LIVE, LIVE), ['no-op: equals the text it was derived from']);
     assert.deepEqual(checkNoop(LIVE + '\n', LIVE), []);
-    assert.deepEqual(checkText(LIVE, IF_TAIL), ['b3 token line #44: FLAG_QUEUED != FLAG_QUEUED+FLAG_QUEUED (83 lines, want 83)']);
-    assert.deepEqual(checkText(LIVE, [45, IF_TAIL[1], IF_TAIL[2]]), ['b3 stale TOKEN_EDITS entry: LIVE #45 is FLAG_COMPUTING']);
+    assert.deepEqual(checkText(LIVE, IF_TAIL), ['b3 token line #45: FLAG_QUEUED != FLAG_QUEUED+FLAG_QUEUED (87 lines, want 87)']);
+    assert.deepEqual(checkText(LIVE, [46, IF_TAIL[1], IF_TAIL[2]]), ['b3 stale TOKEN_EDITS entry: LIVE #46 is FLAG_COMPUTING']);
     const p = plant('var globalVersion = 1;', 'var globalVersion = 1 / 1;');
     assert.deepEqual(checkText(p.text), ['LEX L' + p.L + ': slash']);
 });

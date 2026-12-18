@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "task": "SPEC-B-S1cd TASK 11 (burst 8 B6): soak calibration -- DEFAULT_OPS, SCEN_MIN(_SMOKE), CHECK_FLOOR(_SMOKE), TAINT_SKIP_MAX",
- "tool": "node bench/soak/calibration/calibrate.mjs --write bench/soak/calibration/soak-calibration.json --timed",
+ "tool": "node bench/soak/calibration/calibrate.mjs --write bench/soak/calibration/soak-calibration.json --import-throughput <the earlier timed run>",
  "guard": "test/41-soak-config.test.mjs (B6 drift guard): config values == cut, every binding cell clears its constant, live smoke re-measure == kernels.<k>.smoke, live main.mjs probe fold == probe.fold",
  "cut": {
   "seed": 12648430,
@@ -374,58 +374,45 @@
   }
  },
  "provenance": {
-  "date": "2026-12-18T02:53:21.975Z",
-  "gitHead": "53c28ad1df6c3eae492e0912d9ec7d254b68f5c4",
+  "date": "2026-12-18T09:24:59.342Z",
+  "gitHead": "45f26c4e293cb51ef888350ed8058b012b6950bf",
   "gitDirty": [
    " M Signal.js",
-   " M bench/soak/_mustfail.mjs",
-   " M bench/soak/nearwrap.mjs",
    " M bench/soak/parity.json",
-   " M test/100-soak-os.test.mjs",
    " M test/118-hot-body-budget.test.mjs",
    " M test/122-inlined-sets.test.mjs",
+   " M test/139-flag-table.test.mjs",
+   " M test/141-r1-anchors.test.mjs",
    " M test/45-soak-teeth.test.mjs",
-   " M test/48-soak-wrap.test.mjs",
-   " M test/51-version-zero-sentinel.test.mjs",
-   " M test/54-visit-anatomy.test.mjs",
-   " M test/63-lifecycle-boundary.test.mjs",
    " M test/65-hot-body-pins.test.mjs",
    " M test/89-soak-scheduler.test.mjs",
-   " M test/fixtures/b228/instr.mjs",
-   " M test/fixtures/b228/stage.mjs",
-   " M test/fixtures/b232/mutants.mjs",
-   "?? test/139-flag-table.test.mjs",
-   "?? test/140-registry-var-pins.test.mjs",
-   "?? test/141-r1-anchors.test.mjs",
-   "?? test/fixtures/r1/"
+   "?? test/142-f-gl-1-order.test.mjs",
+   "?? test/fixtures/f-gl-1/"
   ],
-  "engineSha256": "1ba7a831190a05973937189e01f228882a6869f11bfb515f8952646a155d6f8a",
+  "engineSha256": "cb17aa7cc41c9830fcb7566891ac95aa1f659edd95d6340842a3845587b12205",
   "engineNote": "sha256 of <root>/Signal.js (the tree kernel), equal at launch, at the end and in kernels.tree.files (--write dies otherwise): the engine actually cut, also on a dirty tree",
   "node": "v26.8.2",
   "v8": "14.6.202.34-node.28",
   "cpu": "Apple M4 Pro",
   "host": "MacBook-Pro.local",
   "loadavgBefore": [
-   2.14,
-   3.99,
-   3.51
+   2.65,
+   2.1,
+   2.38
   ],
-  "loadavgAfterTimed": [
-   1.78,
-   1.86,
-   2.39
-  ],
+  "loadavgAfterTimed": null,
+  "loadavgAfterTimedNote": "null: untimed run, no timed phase (the imported timed run is throughputRun)",
   "loadavgAfter": [
-   6.8,
-   4.51,
-   3.46
+   6.75,
+   4.76,
+   3.47
   ],
   "busyNodeBefore": [],
   "busyNodeRule": "other node processes (not this process or its node launcher chain, e.g. the quiet-lock wrapper) >= 10% CPU at launch, as pid pcpu command; [] = none, null = ps failed",
-  "seconds": 1491,
-  "cutSeconds": 767,
+  "seconds": 1497,
+  "cutSeconds": 776,
   "secondsClock": "wall clock (Date.now), whole seconds: seconds = --write entry to the evidence write (every step; the origin of the \"(N s)\" log stamps); cutSeconds = step 1, the cut (the only timed phase under --timed)",
-  "timing": "timed under quiet-lock, sequential children, one kernel at a time (REPORTED tier; decides no gate)",
+  "timing": "PENDING (untimed run; throughput decides no gate)",
   "pinnedSha256": {
    "bench/soak/gen.mjs": "9ce4d2a7eb9294a899a867938dfbefc4a6c10b4704605cc407391a8806b3315a",
    "bench/soak/exec.mjs": "1dd5b1c281507adad99bee43c96f69e85e572049a4167e41f14194286b37d2ce",
@@ -1734,114 +1721,12 @@
     }
    },
    "throughput": {
-    "GRAPH": {
-     "opsPerSecPerCycle": [
-      14157,
-      14196,
-      14035,
-      14374,
-      13398,
-      13776,
-      14133,
-      13931,
-      13932,
-      13608,
-      13810
-     ],
-     "min": 13398,
-     "median": 13932,
-     "max": 14374
-    },
-    "BATCH": {
-     "opsPerSecPerCycle": [
-      47634,
-      48351,
-      48703,
-      47770,
-      47827,
-      47402,
-      48358,
-      48304,
-      47869,
-      47942,
-      47528
-     ],
-     "min": 47402,
-     "median": 47869,
-     "max": 48703
-    },
-    "ERROR": {
-     "opsPerSecPerCycle": [
-      46266,
-      47257,
-      46512,
-      46588,
-      47567,
-      47169,
-      46859,
-      48084,
-      47087,
-      47543,
-      46827
-     ],
-     "min": 46266,
-     "median": 47087,
-     "max": 48084
-    },
-    "NEST": {
-     "opsPerSecPerCycle": [
-      25991,
-      33494,
-      35824,
-      35831,
-      35881,
-      36007,
-      35690,
-      35961,
-      35791,
-      35665,
-      35750
-     ],
-     "min": 25991,
-     "median": 35791,
-     "max": 36007
-    },
-    "HOOK": {
-     "opsPerSecPerCycle": [
-      37874,
-      38439,
-      37715,
-      38046,
-      38648,
-      38372,
-      39038,
-      37289,
-      39009,
-      37693,
-      37511
-     ],
-     "min": 37289,
-     "median": 38046,
-     "max": 39038
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      192410,
-      225763,
-      226836,
-      227556,
-      227608,
-      223998,
-      226836,
-      229168,
-      227350,
-      225865,
-      227298
-     ],
-     "min": 192410,
-     "median": 226836,
-     "max": 229168
-    }
+    "GRAPH": "PENDING",
+    "BATCH": "PENDING",
+    "ERROR": "PENDING",
+    "NEST": "PENDING",
+    "HOOK": "PENDING",
+    "SCHEDULER": "PENDING"
    }
   },
   "lite-1.5.2": {
@@ -2400,96 +2285,11 @@
     }
    },
    "throughput": {
-    "GRAPH": {
-     "opsPerSecPerCycle": [
-      13656,
-      13866,
-      13899,
-      14139,
-      13502,
-      13603,
-      13954,
-      13890,
-      13869,
-      13565,
-      13766
-     ],
-     "min": 13502,
-     "median": 13866,
-     "max": 14139
-    },
-    "BATCH": {
-     "opsPerSecPerCycle": [
-      19364,
-      20810,
-      21013,
-      20872,
-      20794,
-      20900,
-      20808,
-      21044,
-      20864,
-      21056,
-      20935
-     ],
-     "min": 19364,
-     "median": 20872,
-     "max": 21056
-    },
-    "ERROR": {
-     "opsPerSecPerCycle": [
-      48686,
-      66292,
-      67022,
-      67548,
-      67408,
-      67407,
-      67290,
-      67174,
-      66985,
-      67607,
-      67283
-     ],
-     "min": 48686,
-     "median": 67283,
-     "max": 67607
-    },
-    "NEST": {
-     "opsPerSecPerCycle": [
-      32266,
-      35258,
-      35325,
-      35401,
-      35215,
-      35488,
-      35298,
-      35365,
-      34099,
-      34784,
-      34916
-     ],
-     "min": 32266,
-     "median": 35258,
-     "max": 35488
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      195143,
-      229221,
-      228385,
-      232677,
-      231549,
-      231016,
-      232031,
-      231978,
-      231176,
-      233599,
-      232570
-     ],
-     "min": 195143,
-     "median": 231549,
-     "max": 233599
-    }
+    "GRAPH": "PENDING",
+    "BATCH": "PENDING",
+    "ERROR": "PENDING",
+    "NEST": "PENDING",
+    "SCHEDULER": "PENDING"
    }
   },
   "tree": {
@@ -2498,7 +2298,7 @@
    "files": [
     {
      "path": "Signal.js",
-     "sha256": "1ba7a831190a05973937189e01f228882a6869f11bfb515f8952646a155d6f8a"
+     "sha256": "cb17aa7cc41c9830fcb7566891ac95aa1f659edd95d6340842a3845587b12205"
     },
     {
      "path": "Watch.js",
@@ -3820,204 +3620,17 @@
     }
    },
    "throughput": {
-    "NEST": {
-     "opsPerSecPerCycle": [
-      48168,
-      48963,
-      50455,
-      49639,
-      49472,
-      49720,
-      49953,
-      49411,
-      49777,
-      50052,
-      49787
-     ],
-     "min": 48168,
-     "median": 49720,
-     "max": 50455
-    },
-    "WIE": {
-     "opsPerSecPerCycle": [
-      10665,
-      10336,
-      10223,
-      10424,
-      10766,
-      10201,
-      10391,
-      10290,
-      10734,
-      10476,
-      10483
-     ],
-     "min": 10201,
-     "median": 10424,
-     "max": 10766
-    },
-    "HOOK": {
-     "opsPerSecPerCycle": [
-      38026,
-      38205,
-      37443,
-      37836,
-      38518,
-      38281,
-      38752,
-      37257,
-      39008,
-      37669,
-      37501
-     ],
-     "min": 37257,
-     "median": 38026,
-     "max": 39008
-    },
-    "LIFECYCLE": {
-     "opsPerSecPerCycle": [
-      29155,
-      29941,
-      29740,
-      30073,
-      30160,
-      30322,
-      29809,
-      28955,
-      29435,
-      29321,
-      29549
-     ],
-     "min": 28955,
-     "median": 29740,
-     "max": 30322
-    },
-    "OWNER": {
-     "opsPerSecPerCycle": [
-      70207,
-      71332,
-      71190,
-      71175,
-      71226,
-      71104,
-      70888,
-      71170,
-      71180,
-      70843,
-      71592
-     ],
-     "min": 70207,
-     "median": 71175,
-     "max": 71592
-    },
-    "RECYCLE": {
-     "opsPerSecPerCycle": [
-      271982,
-      283787,
-      283065,
-      285081,
-      272649,
-      279038,
-      282665,
-      279818,
-      282665,
-      281551,
-      279662
-     ],
-     "min": 271982,
-     "median": 281551,
-     "max": 285081
-    },
-    "SCHEDULER": {
-     "opsPerSecPerCycle": [
-      187202,
-      194802,
-      196674,
-      196790,
-      196327,
-      194915,
-      194915,
-      194688,
-      195333,
-      195333,
-      195295
-     ],
-     "min": 187202,
-     "median": 195295,
-     "max": 196790
-    },
-    "REGISTRY": {
-     "opsPerSecPerCycle": [
-      174080,
-      180867,
-      180486,
-      183454,
-      180668,
-      181270,
-      183229,
-      179918,
-      188322,
-      183060,
-      183468
-     ],
-     "min": 174080,
-     "median": 181270,
-     "max": 188322
-    },
-    "CAPACITY": {
-     "opsPerSecPerCycle": [
-      125284,
-      129700,
-      128613,
-      126303,
-      125167,
-      124671,
-      128810,
-      124969,
-      129341,
-      125079,
-      132783
-     ],
-     "min": 124671,
-     "median": 126303,
-     "max": 132783
-    },
-    "BOX": {
-     "opsPerSecPerCycle": [
-      9712,
-      11024,
-      10982,
-      10412,
-      10540,
-      11088,
-      10806,
-      10141,
-      10633,
-      9878,
-      9315
-     ],
-     "min": 9315,
-     "median": 10540,
-     "max": 11088
-    },
-    "SNAPSHOT": {
-     "opsPerSecPerCycle": [
-      21928,
-      22215,
-      22446,
-      22656,
-      22699,
-      22507,
-      22200,
-      21565,
-      22437,
-      22234,
-      22045
-     ],
-     "min": 21565,
-     "median": 22234,
-     "max": 22699
-    }
+    "NEST": "PENDING",
+    "WIE": "PENDING",
+    "HOOK": "PENDING",
+    "LIFECYCLE": "PENDING",
+    "OWNER": "PENDING",
+    "RECYCLE": "PENDING",
+    "SCHEDULER": "PENDING",
+    "REGISTRY": "PENDING",
+    "CAPACITY": "PENDING",
+    "BOX": "PENDING",
+    "SNAPSHOT": "PENDING"
    }
   }
  },
@@ -11330,6 +10943,431 @@
      }
     }
    ]
+  }
+ },
+ "throughputRun": {
+  "note": "REPORTED tier, decides no gate: an earlier timed run of the same child loop (same seed / cycles / ops), held under quiet-lock; its counts were identical to kernels.*",
+  "date": "2026-12-18T02:53:21.975Z",
+  "gitHead": "53c28ad1df6c3eae492e0912d9ec7d254b68f5c4",
+  "engineSha256": "1ba7a831190a05973937189e01f228882a6869f11bfb515f8952646a155d6f8a",
+  "node": "v26.8.2",
+  "cpu": "Apple M4 Pro",
+  "loadavgBefore": [
+   2.14,
+   3.99,
+   3.51
+  ],
+  "loadavgAfter": [
+   6.8,
+   4.51,
+   3.46
+  ],
+  "busyNodeBefore": [],
+  "seconds": 1491,
+  "timing": "timed under quiet-lock, sequential children, one kernel at a time (REPORTED tier; decides no gate)",
+  "perKernel": {
+   "headpatched": {
+    "GRAPH": {
+     "opsPerSecPerCycle": [
+      14157,
+      14196,
+      14035,
+      14374,
+      13398,
+      13776,
+      14133,
+      13931,
+      13932,
+      13608,
+      13810
+     ],
+     "min": 13398,
+     "median": 13932,
+     "max": 14374
+    },
+    "BATCH": {
+     "opsPerSecPerCycle": [
+      47634,
+      48351,
+      48703,
+      47770,
+      47827,
+      47402,
+      48358,
+      48304,
+      47869,
+      47942,
+      47528
+     ],
+     "min": 47402,
+     "median": 47869,
+     "max": 48703
+    },
+    "ERROR": {
+     "opsPerSecPerCycle": [
+      46266,
+      47257,
+      46512,
+      46588,
+      47567,
+      47169,
+      46859,
+      48084,
+      47087,
+      47543,
+      46827
+     ],
+     "min": 46266,
+     "median": 47087,
+     "max": 48084
+    },
+    "NEST": {
+     "opsPerSecPerCycle": [
+      25991,
+      33494,
+      35824,
+      35831,
+      35881,
+      36007,
+      35690,
+      35961,
+      35791,
+      35665,
+      35750
+     ],
+     "min": 25991,
+     "median": 35791,
+     "max": 36007
+    },
+    "HOOK": {
+     "opsPerSecPerCycle": [
+      37874,
+      38439,
+      37715,
+      38046,
+      38648,
+      38372,
+      39038,
+      37289,
+      39009,
+      37693,
+      37511
+     ],
+     "min": 37289,
+     "median": 38046,
+     "max": 39038
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      192410,
+      225763,
+      226836,
+      227556,
+      227608,
+      223998,
+      226836,
+      229168,
+      227350,
+      225865,
+      227298
+     ],
+     "min": 192410,
+     "median": 226836,
+     "max": 229168
+    }
+   },
+   "lite-1.5.2": {
+    "GRAPH": {
+     "opsPerSecPerCycle": [
+      13656,
+      13866,
+      13899,
+      14139,
+      13502,
+      13603,
+      13954,
+      13890,
+      13869,
+      13565,
+      13766
+     ],
+     "min": 13502,
+     "median": 13866,
+     "max": 14139
+    },
+    "BATCH": {
+     "opsPerSecPerCycle": [
+      19364,
+      20810,
+      21013,
+      20872,
+      20794,
+      20900,
+      20808,
+      21044,
+      20864,
+      21056,
+      20935
+     ],
+     "min": 19364,
+     "median": 20872,
+     "max": 21056
+    },
+    "ERROR": {
+     "opsPerSecPerCycle": [
+      48686,
+      66292,
+      67022,
+      67548,
+      67408,
+      67407,
+      67290,
+      67174,
+      66985,
+      67607,
+      67283
+     ],
+     "min": 48686,
+     "median": 67283,
+     "max": 67607
+    },
+    "NEST": {
+     "opsPerSecPerCycle": [
+      32266,
+      35258,
+      35325,
+      35401,
+      35215,
+      35488,
+      35298,
+      35365,
+      34099,
+      34784,
+      34916
+     ],
+     "min": 32266,
+     "median": 35258,
+     "max": 35488
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      195143,
+      229221,
+      228385,
+      232677,
+      231549,
+      231016,
+      232031,
+      231978,
+      231176,
+      233599,
+      232570
+     ],
+     "min": 195143,
+     "median": 231549,
+     "max": 233599
+    }
+   },
+   "tree": {
+    "NEST": {
+     "opsPerSecPerCycle": [
+      48168,
+      48963,
+      50455,
+      49639,
+      49472,
+      49720,
+      49953,
+      49411,
+      49777,
+      50052,
+      49787
+     ],
+     "min": 48168,
+     "median": 49720,
+     "max": 50455
+    },
+    "WIE": {
+     "opsPerSecPerCycle": [
+      10665,
+      10336,
+      10223,
+      10424,
+      10766,
+      10201,
+      10391,
+      10290,
+      10734,
+      10476,
+      10483
+     ],
+     "min": 10201,
+     "median": 10424,
+     "max": 10766
+    },
+    "HOOK": {
+     "opsPerSecPerCycle": [
+      38026,
+      38205,
+      37443,
+      37836,
+      38518,
+      38281,
+      38752,
+      37257,
+      39008,
+      37669,
+      37501
+     ],
+     "min": 37257,
+     "median": 38026,
+     "max": 39008
+    },
+    "LIFECYCLE": {
+     "opsPerSecPerCycle": [
+      29155,
+      29941,
+      29740,
+      30073,
+      30160,
+      30322,
+      29809,
+      28955,
+      29435,
+      29321,
+      29549
+     ],
+     "min": 28955,
+     "median": 29740,
+     "max": 30322
+    },
+    "OWNER": {
+     "opsPerSecPerCycle": [
+      70207,
+      71332,
+      71190,
+      71175,
+      71226,
+      71104,
+      70888,
+      71170,
+      71180,
+      70843,
+      71592
+     ],
+     "min": 70207,
+     "median": 71175,
+     "max": 71592
+    },
+    "RECYCLE": {
+     "opsPerSecPerCycle": [
+      271982,
+      283787,
+      283065,
+      285081,
+      272649,
+      279038,
+      282665,
+      279818,
+      282665,
+      281551,
+      279662
+     ],
+     "min": 271982,
+     "median": 281551,
+     "max": 285081
+    },
+    "SCHEDULER": {
+     "opsPerSecPerCycle": [
+      187202,
+      194802,
+      196674,
+      196790,
+      196327,
+      194915,
+      194915,
+      194688,
+      195333,
+      195333,
+      195295
+     ],
+     "min": 187202,
+     "median": 195295,
+     "max": 196790
+    },
+    "REGISTRY": {
+     "opsPerSecPerCycle": [
+      174080,
+      180867,
+      180486,
+      183454,
+      180668,
+      181270,
+      183229,
+      179918,
+      188322,
+      183060,
+      183468
+     ],
+     "min": 174080,
+     "median": 181270,
+     "max": 188322
+    },
+    "CAPACITY": {
+     "opsPerSecPerCycle": [
+      125284,
+      129700,
+      128613,
+      126303,
+      125167,
+      124671,
+      128810,
+      124969,
+      129341,
+      125079,
+      132783
+     ],
+     "min": 124671,
+     "median": 126303,
+     "max": 132783
+    },
+    "BOX": {
+     "opsPerSecPerCycle": [
+      9712,
+      11024,
+      10982,
+      10412,
+      10540,
+      11088,
+      10806,
+      10141,
+      10633,
+      9878,
+      9315
+     ],
+     "min": 9315,
+     "median": 10540,
+     "max": 11088
+    },
+    "SNAPSHOT": {
+     "opsPerSecPerCycle": [
+      21928,
+      22215,
+      22446,
+      22656,
+      22699,
+      22507,
+      22200,
+      21565,
+      22437,
+      22234,
+      22045
+     ],
+     "min": 21565,
+     "median": 22234,
+     "max": 22699
+    }
+   }
   }
  }
 }

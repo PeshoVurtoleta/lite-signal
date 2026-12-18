@@ -2081,6 +2081,7 @@ export function createRegistry(config) {
                     try {
                         // F21: run only while QUEUED; a stale entry (disposed, recycled into an
                         // un-queued resident, or period already served) -> skip
+                        if (node.owner !== null && (node.flags & 4 /* FLAG_QUEUED */) !== 0) runQueuedOwners(node);   // F-GL-1 (LEDGER #93): queued owners run first
                         if ((node.flags & 4 /* FLAG_QUEUED */) !== 0) {
                             const scheduler = node.scheduler;
                             if (scheduler) {
@@ -4127,6 +4128,40 @@ export function createRegistry(config) {
     // node's fields (value / computeFn / cleanupFn / ...), so that reference holds no user data; reset /
     // destroy do not null it (nothing reads it outside the loop). Declared last (D-CS-1).
     var flushCur = null;
+    // F-GL-1 (LEDGER #93, #142): owner-first effect order. Before a flush entry runs `node`, run every owner
+    // effect on its owner chain (walked through effect AND computed owners) that is QUEUED, not COMPUTING and
+    // without a scheduler, outermost first, each at most once; iterative (no recursion). Once an owner's run
+    // has disposed `node` (its gen moved), stop: the entry's own F21 test then decides what that entry runs.
+    // Boundaries: an owner with a scheduler is not run early, its children keep mark order (Q1); a computed
+    // owner is walked, never refreshed, so a child under a lazily refreshed computed that no queued effect
+    // owns keeps mark order (Q4, C3). A throwing owner (Q2): its error is recorded as its own flush error and
+    // its QUEUED cleared as in the entry catch; the child's entry continues. A child whose cleanup throws
+    // fails its owner's run and stays live (LEDGER #56, E3). An owner can run ahead of an unrelated effect
+    // queued before it (LEDGER #111 (4), U1). An owner that disposes the child and re-creates it on the
+    // freed slot: the F21 test keeps the stale entry from re-running it (LEDGER #35 / F21, Y1 Y2).
+    // `node` and `o` are trusted across user code only while their own gen is unchanged (LEDGER #80).
+    // Zero-box: only objects cross calls; depth / top / lv / k are Smi locals. Declared last (LEDGER #70).
+    function runQueuedOwners(node) {
+        let depth = 0, top = 0;
+        for (let o = node.owner; o !== null; o = o.owner) {
+            depth++;
+            if ((o.flags & (2 /* FLAG_EFFECT */ | 4 /* FLAG_QUEUED */ | 8 /* FLAG_COMPUTING */)) === (2 /* FLAG_EFFECT */ | 4 /* FLAG_QUEUED */)) top = depth;
+        }
+        if (top === 0) return;
+        const ng = node.gen;
+        for (let lv = top; lv > 0; lv--) {
+            let o = node.owner;
+            for (let k = 1; k < lv && o !== null; k++) o = o.owner;
+            if (o === null || (o.flags & (2 /* FLAG_EFFECT */ | 4 /* FLAG_QUEUED */ | 8 /* FLAG_COMPUTING */)) !== (2 /* FLAG_EFFECT */ | 4 /* FLAG_QUEUED */) || o.scheduler) continue;
+            const og = o.gen;
+            try { executeEffect(o); }
+            catch (err) {
+                flushErrorBuffer[flushErrorCount++] = err;
+                if (o.gen === og && o.evalVersion !== 0) o.flags &= ~4 /* FLAG_QUEUED */;
+            }
+            if (node.gen !== ng) return;
+        }
+    }
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to
