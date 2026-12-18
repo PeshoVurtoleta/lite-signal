@@ -363,6 +363,8 @@ dispose();
 
 Effects run **once eagerly** on creation, then again whenever any tracked dependency changes. Dispose returns the node to the pool. If a scheduler is provided, the runner is handed to the scheduler instead of executing inline -- useful for batching reactive updates into requestAnimationFrame, microtasks, or your own frame loop.
 
+**Run order (1.6.1, LEDGER #93).** Within one flush an effect never runs while an effect that owns it (directly, or through owned computeds) is queued to re-run: the owner runs first, and an effect its re-run disposes does not run. So an owner can run before an unrelated effect that was queued ahead of it; no order between unrelated effects is promised beyond this owner rule. A flush's errors follow the order the effects ran. Not covered: owners with a scheduler; a child with a deferred scheduler whose run the caller invokes while its owner is queued; a write made after the child already ran; a child owned by a computed that no queued effect owns; `createRoot` / `createScope` children (no owner); a child whose cleanup throws (LEDGER #56): the owner's run fails and the child stays live and runs with the new state.
+
 ### Batch
 
 ```ts

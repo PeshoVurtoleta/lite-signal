@@ -411,6 +411,7 @@ export interface RegistryConfig {
 export interface Registry {
     signal<T>(initial: T, opts?: SignalOptions<T>): Signal<T>;
     computed<T>(fn: () => T, opts?: ComputedOptions<T>): Computed<T>;
+    /** Create and run an effect. Run order (owner first, 1.6.1, LEDGER #93) and its limits: see {@link effect}. */
     effect(fn: () => void, opts?: EffectOptions): Dispose;
     /** Allocation-light, non-callable signal (1.5.0). See {@link SignalBox}. */
     signalBox<T>(initial: T, opts?: SignalOptions<T>): SignalBox<T>;
@@ -782,7 +783,11 @@ export function computed<T>(fn: () => T, opts?: ComputedOptions<T>): Computed<T>
  * already read the old value: a stale effect is re-queued after its run and runs again in the
  * same flush (1.6.0, F-b33-1). Rules and KNOWN exceptions: llms.txt 'Write during an
  * evaluation'. The handle of an effect that disposes itself during its first run is stale:
- * calling it, or `dispose(h)`, is a no-op.
+ * calling it, or `dispose(h)`, is a no-op. Run order (1.6.1, LEDGER #93): within one flush an effect never
+ * runs while an effect that owns it (directly, or through owned computeds) is queued to re-run; the owner runs
+ * first, and an effect its re-run disposes does not run. No order between unrelated effects is promised beyond
+ * that, so an owner can run before an unrelated effect queued ahead of it; a flush's errors follow the run
+ * order. Limits: README 'Effect' / llms.txt.
  */
 export function effect(fn: () => void, opts?: EffectOptions): Dispose;
 /** Allocation-light, non-callable signal (1.5.0), bound to the default registry. See {@link SignalBox}. */

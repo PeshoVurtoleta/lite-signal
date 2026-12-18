@@ -1,6 +1,7 @@
 /**
  * AUD-F group 2 (burst 198, batch B3'): a throwing run must not strand the QUEUED bit (F3 / F4), and the aggregate flush error
- * must come out in QUEUE order and be released (LEDGER #64).
+ * must come out in QUEUE order (its rows have no owner effect; with a queued owner a flush's errors follow the owner-first
+ * run order, LEDGER #93) and be released (LEDGER #64).
  *
  * Oracle: .handoff/audf/PLAN-AUDF-G2.md ASSERTIONS R1-R8 + RULINGS D-b195-4 (L3 is a separate later unit, KNOWN here; LEDGER #66) +
  * D-b197-3 (the effect()-thunk try/catch repair is DROPPED: residual (a) is KNOWN, live == frozen G1, a later engine unit). Expected values are the

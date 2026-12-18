@@ -6,6 +6,69 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed -- engine: a nested effect no longer runs before its queued owner (F-GL-1, LEDGER #93)
+
+- **The problem.** A nested effect could run before the queued effect that was about to dispose it:
+  `batch(() => { user.set(null); on.set(false); })` ran the inner effect first, and it threw on `null`.
+- **The rule.** Within one flush an effect never runs while an effect that owns it (directly, or through owned
+  computeds) is queued to re-run; the owner runs first, and an effect its re-run disposes does not run. Mechanism:
+  before a flush entry runs an owned effect, its queued effect owners (queued, not running, no scheduler) run
+  outermost first, each at most once (`runQueuedOwners`, a cold helper; one added line in `flushEffects`).
+- **Limits (not covered).** Owners with a scheduler; a child with a deferred scheduler whose thunk the caller runs
+  while its owner is queued; a write made after the child already ran; a child owned by a computed that no queued
+  effect owns; `createRoot` / `createScope` children (no owner); a child whose cleanup throws (LEDGER #56): the owner's
+  run fails (its body is skipped, its error is the cleanup's) and the child stays live and runs with the new state.
+- **Gate (DETERMINISTIC).** `test/142-f-gl-1-order.test.mjs`, 48 tests: 32 order rows (19 owner-first rows, B1 of
+  LEDGER #142 among them; the B2 sanity row; 11 REPORT pins of the boundaries; E3 KNOWN), mutant-killing rows, a
+  must-fail control, a both-throw row, a zero-GC walk row and two retention rows.
+- **Numbers (REPORTED, this cycle, untimed).** `Signal.js` 1ba7a831 -> cb17aa7c; `flushEffects` 415 -> 443 B (cap 460),
+  new cold helper `runQueuedOwners` 254 B. Full suite after the commit (265c998): 4862 tests, 4846 pass, 0 fail,
+  16 skipped. Nothing was timed: this entry makes no speed claim.
+- **Docs.** `README.md` (Effect), `llms.txt` (Effect, maxFlushPasses), `Signal.d.ts` (`effect` JSDoc,
+  both declarations).
+
+### Changed -- engine: effect run order and flush error order (F-GL-1, LEDGER #93 / #111 (4))
+
+- **Run order.** No order between unrelated effects is promised beyond the owner rule, and an owner can now run before
+  an unrelated effect queued ahead of it. Row U1 (`test/142`): after the `|`, before `i2, z1, O, i2`; now
+  `O, i2, z1` (1ba7a831 -> cb17aa7c).
+- **Error order.** An owner that throws while run early records its own flush error (one error, where it ran) and the
+  child's entry continues. A flush's errors follow the order the effects ran: row E4, 1ba7a831 `AGG[I;Z;O]` ->
+  cb17aa7c `AGG[O;Z]`. One error is still rethrown as-is; two or more become an `AggregateError` ("Effects threw during
+  flush"). The rows of `test/119` (queue-order aggregate) have no owner effect and are unchanged.
+
+### Fixed -- soak: rss gate floors each lane's band by the run (LEDGER #92; dev-only, not shipped)
+
+- **The rule.** The per-lane rss drift gate now limits a lane at `max(band, Q) x 1.75 + 16` MB, where band is the median
+  of the lane's first 5 post-warm-up `rss.p95MB` values (unchanged) and Q is the nearest-rank 25th percentile of the
+  first 5 post-warm-up values of every lane that ran (`RSS_FLOOR_PCT` 25, new in `bench/soak/config.mjs` and in the
+  stream header's gates block). The late window, `RSS_RATIO` 1.75, `RSS_SLACK_MB` 16 and `INCONCLUSIVE` below `GATE_N`
+  post-warm-up cycles are unchanged; a missing, NaN, negative or infinite floor fails closed; a skipped lane has no
+  gates and does not enter Q. Q is computed once per run, in `main.mjs` summarize and in `SoakReport.mjs` checkSummary;
+  summary `perLane.<lane>.drift.rss` gains `floor`. Commit 36ea241.
+- **Why.** The gate judged each lane on the rss of the whole process. The CAPACITY lane reads the level the previous
+  lane left, and that level has two values; 4 of 19 nightly burn-ins (seeds 156, 163, 164, 166) failed CAPACITY on the
+  cycle order alone.
+- **Old streams.** `SoakReport` refuses a stream recorded before this change (its header gates block lacks
+  `RSS_FLOOR_PCT`). No workflow replays an old stream.
+- **New tests.** `test/143-soak-rss-floor.test.mjs` (17 tests; fixture `test/fixtures/soak-rss-floor`: the five ubuntu
+  burn-in streams cut down to the gate's inputs). On those streams the old rule reproduces every recorded verdict
+  (70 lanes); the new rule fails none; over 2000 seeded reorderings of the cycles per stream, the new rule fails 0 on
+  all five, the old rule 336..989 on the four red ones. Rows added to `test/41`, `test/42`, `test/45`, `test/49`.
+- **New must-fail controls.** `L-T-rss-floor` / `L-P-rss-floor` (long battery; base tree; lanes HOOK, LIFECYCLE, OWNER,
+  REGISTRY, CAPACITY; 11 cycles): a 256 MiB `WebAssembly.Memory` ballast held in every lane but CAPACITY (a `main.mjs`
+  soakPatch) makes the floor engage; the T twin also leaks 96 MiB per lane-cycle from cycle 6 and must FAIL CAPACITY,
+  the P twin must PASS. Both MISS unless the summary shows the floor set the limit (`expect.extra.rssFloor`); on the
+  pre-fix harness both MISS. `teeth` gate:rss = L-T-rss, L-T-rss-floor.
+- **Gates (REPORTED, untimed, one run, darwin arm64, node v26.8.2).** On 265c998 + this set: the 29 touched test files
+  0 fail; `parity` OK; `soak:teeth` 85 OK / 0 MISS; `soak:teeth:long` 21 OK / 0 MISS; `soak:smoke` only the 2 known
+  DIV-F22 lines. Full suite: 4884 tests, 4868 pass, 0 fail, 16 skipped.
+- **Measured (REPORTED, one run each, PRELIMINARY host).** T twin CAPACITY: band 522.25, floor 778.875, limit 1379.031,
+  late 3138.031 (2.28 x the limit); P twin CAPACITY: band 529.5, floor 778.141, limit 1377.747, late 536.125; 55 / 55
+  boundaries clean (tracker 0 / weakAlive 0).
+- **LATER (ruled, not done).** An engagement-margin rule (floor - band >= 128 MB), after the first nightly
+  `teeth:long` shows the ubuntu gap; engagement on ubuntu is proven only by that run.
+
 ### Changed -- engine source form: FLAG_* literals and registry var (r1; no API change)
 
 - **The transform.** `Signal.js` (sha256/8 29ce87f7 -> 1ba7a831; commit 6caf507, c2 445d484 below): the 99 `FLAG_*` code
