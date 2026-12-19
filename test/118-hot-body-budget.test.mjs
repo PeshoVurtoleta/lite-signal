@@ -43,8 +43,10 @@ const PINNED = process.version === PIN_KEY;
 // runCleanupC, runCleanupE, runCleanup unchanged. Largest gated body now flushEffects 415 (45 B headroom under 460).
 // F-GL-1 B23 2026-12-18: re-cut on cb17aa7c (LEDGER #93 runQueuedOwners call line in flushEffects; run .handoff/f-gl-1/b23/t118-landed.log): flushEffects
 // 415 -> 443, every other length unchanged. Largest gated body now flushEffects 443 (17 B headroom under 460).
+// F-ERR-1 2026-12-19: re-cut on 704723dc (LEDGER #133, count zeroed first; run .handoff/f-err-133/evidence/r2/recut.log): flushEffects 443 -> 440, every other
+// length unchanged (20 B headroom under 460).
 const LENGTHS = {
-    executeEffect: [399], flushEffects: [443], read: [102, 183], markDownstream: [164], batch: [14, 104], peekComputed: [73], pullComputed: [70],
+    executeEffect: [399], flushEffects: [440], read: [102, 183], markDownstream: [164], batch: [14, 104], peekComputed: [73], pullComputed: [70],
     pullMoved: [64], sharedComputedPeek: [36], sharedSignalPeek: [33], effectTail: [39], runCleanupC: [24], runCleanupE: [21], fireRecompute: [13],
     onCleanup: [14, 91], runOwnCleanup: [190], runCleanup: [28], rerunCleanupEffect: [204], rerunCleanupComputed: [207], "read.set": [267],
 };

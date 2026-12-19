@@ -2065,6 +2065,13 @@ export function createRegistry(config) {
      * entry the write pushed loses QUEUED and is skipped.
      * (d) pre-existing: an effect re-queued for a stale read (evalVersion 0) whose scheduler
      * throws on the next pass keeps QUEUED with no entry and stays stranded.
+     * F-ERR-1 (LEDGER #133): flushErrorCount is zeroed BEFORE any step that can overflow the stack (a loop
+     * back-edge, the splice), so an overflow here never makes a later flush throw this flush's errors or
+     * `null`. If the nulling loop or the splice overflows, the write throws the RangeError and this flush's
+     * errors are lost; the buffer can keep them reachable until later errors overwrite them or destroy()
+     * clears it (reset() does not).
+     * KNOWN: when the entry loop's back-edge overflows, the entries behind it stay QUEUED and no later change
+     * schedules them until reset(); a stranded owner effect still runs before a queued child (runQueuedOwners).
      * @private
      */
     function flushEffects() {
@@ -2109,21 +2116,21 @@ export function createRegistry(config) {
         } finally {
             isFlushing = false;
             if (!normalExit) {
-                for (let i = 0; i < flushErrorCount; i++) flushErrorBuffer[i] = null;
-                flushErrorCount = 0;
+                const n = flushErrorCount;
+                flushErrorCount = 0;   // F-ERR-1: before the loop, whose back-edge can overflow
+                for (let i = 0; i < n; i++) flushErrorBuffer[i] = null;
             }
         }
 
-        if (flushErrorCount > 0) {
-            if (flushErrorCount === 1) {
+        const n = flushErrorCount;
+        if (n > 0) {
+            flushErrorCount = 0;   // F-ERR-1: before the splice, which can overflow
+            if (n === 1) {
                 const err = flushErrorBuffer[0];
                 flushErrorBuffer[0] = null;
-                flushErrorCount = 0;
                 throw err;
             }
-            const errs = flushErrorBuffer.splice(0, flushErrorCount);   // removes them: nothing left to null
-            flushErrorCount = 0;
-            throw new AggregateError(errs, "Effects threw during flush");
+            throw new AggregateError(flushErrorBuffer.splice(0, n), "Effects threw during flush");   // splice removes them: nothing left to null
         }
     }
 

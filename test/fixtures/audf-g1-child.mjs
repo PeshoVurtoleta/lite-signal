@@ -85,7 +85,7 @@ if (mode === "sweep") {
         if (!(err instanceof RangeError)) return "nonRange:" + err.message;
         let snap = "ok"; try { r.snapshot(); } catch (e) { snap = e.message.replace("[lite-signal] snapshot: graph not settled ", ""); }
         const r0 = runs; const errs = [];
-        for (const [sig, v] of [[s, 5], [d1, 6], [d2, 7]]) { try { sig.set(v); } catch (e) { errs.push(String(e.message).slice(0, 40)); } }
+        for (const [sig, v] of [[s, 5], [d1, 6], [d2, 7]]) { try { sig.set(v); } catch (e) { errs.push(e instanceof Error ? String(e.message).slice(0, 40) : "NONERR:" + String(e)); } }   // F-ERR-1: a thrown null is its own class (UNKNOWN), not a child crash
         const woke = runs - r0;
         let snap2 = "ok"; try { r.snapshot(); } catch (e) { snap2 = e.message.replace("[lite-signal] snapshot: graph not settled ", ""); }
         const st = r.stats();

@@ -59,8 +59,10 @@ const SRC = readFileSync(KPATH, 'utf8');
 // .handoff/r1-var-flag/p/pins/hot-body.txt; other 6 unchanged).
 // flushEffects re-pinned on cb17aa7c (F-GL-1 B23, LEDGER #93: the runQueuedOwners call line + its comment inside the entry try;
 // HOT_BODY_PRINT run .handoff/f-gl-1/b23/t65-landed.log; bytecode 415 -> 443 B; runQueuedOwners is a cold helper, not pinned here; other 13 unchanged).
+// flushEffects re-pinned on 704723dc (F-ERR-1, LEDGER #133: the error count is zeroed before the nulling loop and the splice;
+// bytecode 443 -> 440 B, node v26.8.2, .handoff/f-err-133/evidence/r2/recut.log; other 13 unchanged).
 const PINS = {
-    flushEffects: { sha16: 'f106b5f6b58b0aea', bytes: 2712 },
+    flushEffects: { sha16: '79e3b82e5aa3daee', bytes: 2785 },
     executeEffect: { sha16: '6f0c554671c467c1', bytes: 4580 },
     createNode: { sha16: '445ea19c7f592a89', bytes: 3796 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
