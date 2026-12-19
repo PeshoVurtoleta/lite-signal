@@ -7,7 +7,7 @@
 // from it would pin the mistake. This test builds those kernels through the code that owns them and checks the result:
 //   A  census: each source yields its pinned number of texts and [anchor, replacement] pairs, and none is a no-op;
 //   B  b1 an annotated literal has the declared value, b2 no bare FLAG_ in code, b3 the FLAG tokens by line are LIVE's
-//      (TOKEN_EDITS names every difference), b4 the 41 r1 bindings are declared once each, by `var`;
+//      (TOKEN_EDITS names every difference), b4 the 41 r1 bindings + cascadeBatch (F-LATE-1) are declared once each, by `var`;
 //   C  each r1 anchor matches LIVE and not the frozen fixture; its old spelling the reverse;
 //   D  nearwrap derives both spellings and refuses a mixed kernel;  E  nearwrap's reported line numbers;
 //   F  must-fail rows for the checks of B.
@@ -41,7 +41,7 @@ const NAMES = ('currentNodesCapacity currentLinkCapacity freeNodeHead freeLinkHe
     + 'isQueueA globalVersion batchEpoch currentObserver currentOwner activeObserverCurrentDep batchDepth cursorDepth '
     + 'pinnedHead scopeDepth nodeSeq lifecycleCount isFlushing flushErrorCount mutationHook hookDepth hookTop '
     + 'skipPreRunCleanup staleDoneId staleRepulls disposeDepth resetFail fixLen scopePinHead armDepth flushCur '
-    + 'defaultRegistry').split(' ');
+    + 'cascadeBatch defaultRegistry').split(' ');   // F-LATE-1 (1.6.1, LEDGER #132 / #70, landed 04a4fde3): + cascadeBatch, declared last -> 42 names
 const CENSUS = {   // source -> [texts, pairs]
     mustfail: [35, 37], stage: [13, 15], instr: [24, 58], zeroarm: [2, 2], b232: [10, 11],
     'test/45': [27, 28], 'test/51': [6, 0], 'test/54': [3, 0], 'test/63': [2, 0], 'test/89': [1, 1], nearwrap: [2, 0],
@@ -296,7 +296,7 @@ try {
 const none = (list, id) => assert.deepEqual(list, [], id + ': ' + list.length + ' messages\n' + list.join('\n'));
 const prefixed = (t, list) => list.map((m) => t.name + ': ' + m);
 
-test('141 A0: LIVE is clean; the flag table and the 41 names agree with LIVE and with test/140', () => {
+test('141 A0: LIVE is clean; the flag table and the 42 names agree with LIVE and with test/140', () => {
     none(checkText(LIVE), 'LIVE');
     assert.equal(DECL_LINES.length, 12);
     assert.deepEqual(Object.fromEntries(DECLARED), TABLE);

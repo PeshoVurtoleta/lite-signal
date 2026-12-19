@@ -255,7 +255,11 @@ describe("F21 preservation and mutant rows", () => {
         r.destroy();
     });
 
-    it("P7: a bystander queued at the abort runs exactly once on the next write, then 0", () => {
+    // F-LATE-1 re-pin (1.6.1, LEDGER #132, landed 04a4fde3, Q3 (a) ruled): a top-level dispose() runs as a batch and flushes
+    // once the node is gone, so the bystander left queued by the abort now runs exactly once in x1()'s closing flush (base
+    // cb17aa7c: on the next write, q.set(1)), then 0 on x2() and on every later write; still exactly once in total. Red on
+    // base (x1 0, q1 1) and on the landed file with disposeGuarded's closing flushShielded() dropped (the same x1 0, q1 1).
+    it("P7: a bystander queued at the abort runs exactly once, in the first top-level dispose's closing flush, then 0", () => {
         const r = createRegistry({ maxFlushPasses: 8 });
         const a = r.signal(0), b = r.signal(0), q = r.signal(0); let lr = 0;
         const x1 = r.effect(() => { b.set(a() + 1); }); let armed = false;
@@ -263,9 +267,9 @@ describe("F21 preservation and mutant rows", () => {
         r.effect(() => { a(); lr++; });
         armed = true;
         assert.match(tryMsg(() => a.set(500)), /flush passes exceeded/);
-        x1(); x2(); const at = lr; q.set(1); const n1 = lr - at; q.set(2);
-        assert.equal(n1, 1);
-        assert.equal(lr - at - n1, 0);
+        const l0 = lr; x1(); const d1 = lr - l0; x2(); const d2 = lr - l0 - d1;
+        const at = lr; q.set(1); const n1 = lr - at; q.set(2);
+        assert.deepEqual([d1, d2, n1, lr - at - n1, lr - l0], [1, 0, 0, 0, 1]);
         r.destroy();
     });
 

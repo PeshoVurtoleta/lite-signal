@@ -156,9 +156,11 @@ const load = async (text, id) => {
 // r1 var / FLAG re-pin (1.6.1 B-P1): 29ce87f7 -> 1ba7a831; thunkgen 9050cc34 -> 1a52973d (== test/45 T-SC-thunkgen, re-pinned on 1ba7a831,
 // .handoff/r1-var-flag/p/pins/kernel-shas-1ba7a831.txt);
 // F-GL-1 B23 re-pin (1.6.1, LEDGER #93 runQueuedOwners): 1ba7a831 -> cb17aa7c; thunkgen 1a52973d -> 3599e340 (cut from the live file by this
-// test's ANCHOR / REPL; run .handoff/f-gl-1/b23/t89-landed.log)
-describe('KERNEL: dead scheduled thunk on the frozen tree (cb17aa7c)', () => {
-    it('frozen tree sha256/8 is cb17aa7c', () => assert.equal(sha8(SRC), 'cb17aa7c'));
+// test's ANCHOR / REPL; run .handoff/f-gl-1/b23/t89-landed.log);
+// F-LATE-1 re-pin (1.6.1, LEDGER #132 top-level dispose bracket, Q3 / Q10 ruled): cb17aa7c -> 04a4fde3; thunkgen 3599e340 -> 7260a219
+// (cut from the live file by this test's ANCHOR / REPL, the anchor still once; the ANCHOR line itself is unchanged)
+describe('KERNEL: dead scheduled thunk on the frozen tree (04a4fde3)', () => {
+    it('frozen tree sha256/8 is 04a4fde3', () => assert.equal(sha8(SRC), '04a4fde3'));
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivers no body, successor B runs its own', async () => {
             const K = await load(SRC, 'ctl-' + phase);
@@ -186,9 +188,9 @@ const ANCHOR = '                    if (node.gen === gen && (node.flags & 2 /* F
 const REPL = '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n';
 
 describe('MUTANT: thunkgen (drop `node.gen === gen && `) is caught by the stale-thunk shape', () => {
-    it('anchor occurs exactly once; mutant sha256/8 is 3599e340', () => {
+    it('anchor occurs exactly once; mutant sha256/8 is 7260a219', () => {
         assert.equal(count(SRC, ANCHOR), 1);
-        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '3599e340');
+        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '7260a219');
     });
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivery runs successor B body (A->B+1, B->0)', async () => {

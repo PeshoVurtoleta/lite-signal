@@ -1552,16 +1552,24 @@ export function createRegistry(config) {
         // (which unlinks itself from this list) cannot end the cascade early.
         const g = node.gen;
         let child;
-        while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node
-            const next = child.nextOwned;
-            node.firstOwned = next;
-            if (next !== null) next.prevOwned = null;
-            // Detach immediately to optimise disposeNode processing
-            child.owner = null;
-            child.prevOwned = null;
-            child.nextOwned = null;
-            disposeNode(child);
-        }
+        // F-LATE-1 (LEDGER #132): a cascade reached at depth 0 outside a flush (a top-level re-run of an
+        // owner: a computed read, a scheduler thunk) runs as a batch, like disposeGuarded's bracket, so a
+        // child's cleanup write only queues; the bracket flushes once the cascade is done (flushShielded).
+        // cascadeBatch marks the bracket's level so notSettled() (reset / destroy) sees only user batches.
+        const top = batchDepth === 0 && !isFlushing;
+        if (top) { batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1; cascadeBatch = 1; }
+        try {
+            while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node
+                const next = child.nextOwned;
+                node.firstOwned = next;
+                if (next !== null) next.prevOwned = null;
+                // Detach immediately to optimise disposeNode processing
+                child.owner = null;
+                child.prevOwned = null;
+                child.nextOwned = null;
+                disposeNode(child);
+            }
+        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }
         // F-b33-1: the body has read nothing yet and will read these writes -> not stale.
         if (node.gen === g) node.flags &= ~64 /* FLAG_STALE_READ */;
     }
@@ -3020,8 +3028,20 @@ export function createRegistry(config) {
     // reset() / resetRounds(); null outside a reset. Cold.
     var resetFail = null;
     function disposeGuarded(node) {
+        // F-LATE-1 (LEDGER #132): a public dispose at depth 0 outside a flush runs as a batch (epoch
+        // bump, depth 1) and flushes once the node is fully disposed, so a cleanup write only queues;
+        // the disposed node's own entry is then skipped (flags 0, F21). Inside batch() or a flush the
+        // enclosing bracket flushes. Error policy = batch(): a closing-flush error replaces one in flight.
+        if (batchDepth !== 0 || isFlushing) {
+            disposeDepth++;
+            try { disposeNode(node); } finally { disposeDepth--; }
+            return;
+        }
+        batchEpoch = (batchEpoch + 1) | 0;
+        if (batchEpoch === 0) batchEpoch = 1;
+        batchDepth = 1;
         disposeDepth++;
-        try { disposeNode(node); } finally { disposeDepth--; }
+        try { disposeNode(node); } finally { disposeDepth--; batchDepth = 0; flushShielded(); }
     }
 
     /**
@@ -3052,10 +3072,11 @@ export function createRegistry(config) {
     function batch(fn) {
         if (batchDepth === 0) {
             batchEpoch = (batchEpoch + 1) | 0;
-            // 2^32 wraparound sentinel: batchEpoch is bumped ONLY here (and reset to 1 by
-            // destroy()), so reaching 0 costs 4,294,967,295 top-level batch() calls. Kept
+            // 2^32 wraparound sentinel: batchEpoch is bumped here and in the two top-level
+            // disposal brackets (disposeGuarded, disposeOwned) (and reset to 1 by destroy()), so
+            // reaching 0 costs 4,294,967,295 top-level batch() calls or top-level disposals. Kept
             // because revertEpoch comparisons treat 0 as "no capture".
-            /* c8 ignore next -- 2^32 wraparound; unreachable without ~4.3e9 batches */
+            /* c8 ignore next -- 2^32 wraparound; unreachable without ~4.3e9 batches or top-level disposals */
             if (batchEpoch === 0) batchEpoch = 1;
         }
         batchDepth = (batchDepth + 1) | 0;
@@ -3308,6 +3329,7 @@ export function createRegistry(config) {
         activeQueueLen = 0;
         isFlushing = false;
         batchDepth = 0;
+        cascadeBatch = 0;   // F-LATE-1 (LEDGER #132): disposeOwned's bracket level goes with batchDepth
         currentObserver = null;
         currentOwner = null;
         activeObserverCurrentDep = null;
@@ -3353,7 +3375,7 @@ export function createRegistry(config) {
         // C-RESET A3': before batchDepth, so a reset() / destroy() from a cleanup or listener
         // that reset() runs (inside its batch) reports "dispose or reset in progress".
         if (disposeDepth > 0) return 5;
-        if (batchDepth > 0) return 2;
+        if (batchDepth > cascadeBatch) return 2;
         if (currentObserver !== null) return 3;
         if (cursorDepth !== 0) return 4;
         if (hookDepth > 0) return 6;
@@ -3625,12 +3647,14 @@ export function createRegistry(config) {
         // from inside a compute body (currentObserver !== null) would capture a FLAG_COMPUTING
         // node mid-track with a torn dep list. Snapshot only a quiescent graph so
         // every captured cache-validity bit is truthful.
+        // D-B2 (1.6.0): a dispose or an onGraphMutation listener in progress leaves the graph torn
+        // (a dying node still linked, a half-built node, cut deps) while no body runs.
+        // F-LATE-1 (LEDGER #132): tested first, so a dispose inside batch() or a flush (and a top-level
+        // dispose, which now holds batchDepth at 1) still reports the dispose.
+        if (disposeDepth > 0) throw new Error("[lite-signal] snapshot: graph not settled (dispose in progress)");
         if (isFlushing || batchDepth > 0 || currentObserver !== null) {
             throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
         }
-        // D-B2 (1.6.0): a dispose or an onGraphMutation listener in progress leaves the graph torn
-        // (a dying node still linked, a half-built node, cut deps) while no body runs.
-        if (disposeDepth > 0) throw new Error("[lite-signal] snapshot: graph not settled (dispose in progress)");
         if (hookDepth > 0) throw new Error("[lite-signal] snapshot: graph not settled (onGraphMutation listener running)");
         const out = [];
         const poolLen = nodePool.length;
@@ -4160,6 +4184,22 @@ export function createRegistry(config) {
                 if (o.gen === og && o.evalVersion !== 0) o.flags &= ~4 /* FLAG_QUEUED */;
             }
             if (node.gen !== ng) return;
+        }
+    }
+    // F-LATE-1 (LEDGER #132): 1 while disposeOwned's top-level bracket holds batchDepth at 1, so
+    // notSettled() (reset / destroy) sees only batches the user opened. Cold. Declared last (LEDGER #70).
+    var cascadeBatch = 0;
+    // F-LATE-1 (LEDGER #132): a top-level dispose bracket's closing flush runs with no observer / owner,
+    // as base ran it inside runOwnCleanup's S10 context; gen-safe restore (#30, #80). Cold. Declared last
+    // (LEDGER #70).
+    function flushShielded() {
+        const po = currentObserver, pg = po !== null ? po.gen : 0;
+        const pw = currentOwner, pwg = pw !== null ? pw.gen : 0;
+        currentObserver = null;
+        currentOwner = null;
+        try { flushEffects(); } finally {
+            currentObserver = (po !== null && po.gen === pg) ? po : null;
+            currentOwner = (pw !== null && pw.gen === pwg) ? pw : null;
         }
     }
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)

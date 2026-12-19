@@ -25,6 +25,9 @@ import { REGR, SCOPE, R1C, censusRow, r1cRow, hazRow, schedRow, SCHED_ROWS, r7Ro
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENG = process.env.LS_ENGINE || join(HERE, "..", "Signal.js");
+// F-LATE-1 re-pin (1.6.1, LEDGER #132, landed 04a4fde3, Q3 (a) / Q13 (a) ruled): EXP.nest -> the landed log order, every other field
+// equal (base cb17aa7c rows byte-equal to the old literal). The computed re-run's cascade now runs at depth 0 as a batch, so the
+// cleanup's write (w) only queues and E2 runs once in the bracket's closing flush, after Y:created ("E2:1" moved; nowrite rows unchanged).
 const EXP = {
   "haz1": [
     {"row":"haz1/effect/fill/Z/grow","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1022,"pool":1280,"ps":null},
@@ -63,12 +66,12 @@ const EXP = {
     {"row":"first/computed/nofill/noZ/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null}
   ],
   "nest": [
-    {"row":"nest/write/Z/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | E2:1 | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
-    {"row":"nest/write/noZ/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | E2:1 | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
+    {"row":"nest/write/Z/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | X:disposed | Y:run | Z:run | Z=7 | Y:created | E2:1 | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
+    {"row":"nest/write/noZ/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | X:disposed | Y:run | Y:created | E2:1 | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
     {"row":"nest/nowrite/Z/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
     {"row":"nest/nowrite/noZ/grow","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
-    {"row":"nest/write/Z/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | E2:1 | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
-    {"row":"nest/write/noZ/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | E2:1 | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
+    {"row":"nest/write/Z/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | X:disposed | Y:run | Z:run | Z=7 | Y:created | E2:1 | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
+    {"row":"nest/write/noZ/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | w | X:disposed | Y:run | Y:created | E2:1 | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
     {"row":"nest/nowrite/Z/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null},
     {"row":"nest/nowrite/noZ/throw","before":{"active":5,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"E2:0 | X:run:0 | X0=0 | C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":3,"pool":1024,"ps":null}
   ],
@@ -372,6 +375,10 @@ describe("A-R1-HAZ1: X's re-run arm disposes X then creates Y (fill = exact-fill
 describe("A-R1-FIRST: the first-run arms (drainPreRun) dispose X then create Y", () => {
   for (const pol of POLS) it("firstrun x " + pol + " (8 rows, full tuple)", async () => { assert.deepEqual(byPol(await firstRows(await eng(""), null), pol), byPol(EXP.first, pol)); });
 });
+// Q13 (a), F-LATE-1 (LEDGER #132): A-R1-NEST does NOT witness release point (ii) (flushEffects' exit releasePinned()) on any build:
+// the nested flush runs inside a cleanup arm (armDepth > 0), so releasePinned refuses; the drop-the-release mutant survives every
+// nestflush row on base cb17aa7c, C16 and C17b, plain and instrumented ("releases 0" everywhere; R15 evidence
+// .handoff/research/f-late-1/r15/nest*.txt). A release-point (ii) witness row is a separate unit (Q13 (b), not part of F-LATE-1).
 describe("A-R1-NEST: release point (ii), a nested flush at depth 0", () => {
   for (const pol of POLS) it("nestflush x " + pol + " (4 rows, full tuple)", async () => { assert.deepEqual(byPol(await nestRows(await eng(""), null), pol), byPol(EXP.nest, pol)); });
 });
@@ -479,7 +486,10 @@ describe("A-KNOWN: the user-callback LOCALS holders stay KNOWN (full-output deep
 const hz = (k, kind, z, pol) => k + "/" + kind + "/fill/" + z + "/" + pol;
 const FLIPS = {   // rows whose full tuple differs from the coded table (measured on the coded-derived control; every one is in the control's own family)
   CTLR1RE: ["haz1/effect/fill/Z/grow", "haz1/effect/fill/noZ/grow", "haz1/effect/fill/Z/throw", "haz1/effect/fill/noZ/throw"],
-  CTLR1RC: ["haz1/computed/fill/Z/grow", "haz1/computed/fill/noZ/grow", "haz1/computed/fill/Z/throw", "haz1/computed/fill/noZ/throw", "nest/write/Z/grow", "nest/write/noZ/grow", "nest/write/Z/throw", "nest/write/noZ/throw"],
+  // F-LATE-1 (landed 04a4fde3, Q13 (a)): the four nest/write rows left CTLR1RC's set. On base the nested flush ran inside X's re-run arm
+  // (E2:1 before X:disposed), so the dropped armDepth++ let Y's cleanup run early (touched Y true); now that flush is the cascade
+  // bracket's closing flush, after the arm has exited, and the control changes no nest row (its haz1/computed rows still flip).
+  CTLR1RC: ["haz1/computed/fill/Z/grow", "haz1/computed/fill/noZ/grow", "haz1/computed/fill/Z/throw", "haz1/computed/fill/noZ/throw"],
   CTLR1FE: ["first/effect/fill/noZ/grow", "first/effect/fill/Z/throw", "first/effect/fill/noZ/throw"],
   CTLR1FC: ["first/computed/fill/noZ/grow", "first/computed/fill/Z/throw", "first/computed/fill/noZ/throw"],
 };
