@@ -63,12 +63,14 @@ const SRC = readFileSync(KPATH, 'utf8');
 // bytecode 443 -> 440 B, node v26.8.2, .handoff/f-err-133/evidence/r2/recut.log; other 13 unchanged).
 // disposeNode re-pinned on 226df6be (L-7, LEDGER #80: `node.gen === g` in the dep-walk condition; bytecode 714 -> 727 B, --no-lazy,
 // node v26.8.2, .handoff/l7/evidence/h1.log; other 13 unchanged).
+// disposeNode re-pinned on 28c9a628 (F-LATE-2, LEDGER #143: the dep-walk step guard; bytecode 727 -> 788 B, node v26.8.2,
+// .handoff/f-late-2/evidence/out3/bytes.txt; other 13 unchanged).
 const PINS = {
     flushEffects: { sha16: '79e3b82e5aa3daee', bytes: 2785 },
     executeEffect: { sha16: '6f0c554671c467c1', bytes: 4580 },
     createNode: { sha16: '445ea19c7f592a89', bytes: 3796 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
-    disposeNode: { sha16: '22dd9002562fa679', bytes: 7468 },
+    disposeNode: { sha16: '58c35df70a665845', bytes: 7753 },
     effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
     pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
     refreshComputed: { sha16: '08c749551d1dc704', bytes: 5631 },

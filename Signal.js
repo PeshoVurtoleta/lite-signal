@@ -1238,7 +1238,6 @@ export function createRegistry(config) {
     function disposeNode(node) {
         if (mutationHook !== null) mutationHook(2, node.id, node.flags | 0);
         if (node.flags === 0) return;
-        const f = node.flags;
 
         // RACE WITH ACTIVE TRACKING: an effect/computed may call dispose on
         // itself from inside its own body (#141), or from any frame nested
@@ -1251,7 +1250,7 @@ export function createRegistry(config) {
         // finally-block bookkeeping via the gen-snapshot guard there. A cursor
         // into this node's list exists only while it has a frame, and it is
         // COMPUTING throughout that frame, so the flag gates the scan exactly.
-        if ((f & 8 /* FLAG_COMPUTING */) !== 0) dropCursors(node);
+        if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) dropCursors(node);
         if (currentObserver === node) {
             currentObserver = null;
         }
@@ -1282,11 +1281,11 @@ export function createRegistry(config) {
         // Pop from the front (A1.4, F8): each link leaves the dep list BEFORE freeLink
         // runs user code, and the list is re-read after every callback, so a callback
         // that disposes a later dep's source never leaves this walk on a freed link.
-        let dLink;
+        let left = walkDebt + 2 * (100000 + linkPool.length), dLink;   // F-LATE-2 guard, see throwWalkCycle
         while (node.gen === g && (dLink = node.headDep) !== null) {
-            const n = dLink.nextDep;
-            node.headDep = n;
-            if (n !== null) n.prevDep = null; else node.tailDep = null;
+            if ((left -= 2) < walkDebt) throwWalkCycle();
+            node.headDep = dLink.nextDep;
+            if (dLink.nextDep !== null) dLink.nextDep.prevDep = null; else node.tailDep = null;
             freeLink(dLink, node, dLink.source);
         }
         if (node.gen !== g) return;
@@ -1328,6 +1327,7 @@ export function createRegistry(config) {
             sLink = next;
         }
 
+        const f = node.flags;   // read here, not at entry: one value less across the owner recursion
         node.computeFn = undefined;
         node.cleanupFn = undefined;
         node.scheduler = undefined;
@@ -1363,7 +1363,8 @@ export function createRegistry(config) {
         activeNodes = (activeNodes - 1) | 0;
         // Live per-kind count: decrement here -- the single chokepoint every teardown
         // path funnels through (owner cascade at the firstOwned loop, the effect
-        // disposer, and dispose(api)). Keyed off the flags captured at entry; the
+        // disposer, and dispose(api)). Keyed off `f`, read after the walks
+        // (the kind bits never change while a node lives); the
         // flags === 0 guard and the A1.7 gen checks make it run once per disposal,
         // next to activeNodes, so signals + computeds + effects === activeNodes holds
         // under owner-cascade and re-entrant disposal, inside cleanups too.
@@ -1551,25 +1552,24 @@ export function createRegistry(config) {
         // point and is re-read after each disposal, so a cleanup that disposes a later sibling
         // (which unlinks itself from this list) cannot end the cascade early.
         const g = node.gen;
-        let child;
+        let child, left = walkDebt + 2 * (100000 + nodePool.length);   // F-LATE-2 guard, see throwWalkCycle: counts by 2; bit 0 = this cascade opened the bracket (++, never |= 1: past 2^31 that turns negative)
         // F-LATE-1 (LEDGER #132): a cascade reached at depth 0 outside a flush (a top-level re-run of an
         // owner: a computed read, a scheduler thunk) runs as a batch, like disposeGuarded's bracket, so a
         // child's cleanup write only queues; the bracket flushes once the cascade is done (flushShielded).
         // cascadeBatch marks the bracket's level so notSettled() (reset / destroy) sees only user batches.
-        const top = batchDepth === 0 && !isFlushing;
-        if (top) { batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1; cascadeBatch = 1; }
+        if (batchDepth === 0 && !isFlushing) { left++; batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1; cascadeBatch = 1; }
         try {
             while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node
-                const next = child.nextOwned;
-                node.firstOwned = next;
-                if (next !== null) next.prevOwned = null;
+                if ((left -= 2) < walkDebt) throwWalkCycle();
+                node.firstOwned = child.nextOwned;
+                if (child.nextOwned !== null) child.nextOwned.prevOwned = null;
                 // Detach immediately to optimise disposeNode processing
                 child.owner = null;
                 child.prevOwned = null;
                 child.nextOwned = null;
                 disposeNode(child);
             }
-        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }
+        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }
         // F-b33-1: the body has read nothing yet and will read these writes -> not stale.
         if (node.gen === g) node.flags &= ~64 /* FLAG_STALE_READ */;
     }
@@ -4209,6 +4209,13 @@ export function createRegistry(config) {
             currentOwner = (pw !== null && pw.gen === pwg) ? pw : null;
         }
     }
+    // F-LATE-2 guard: a cleanup or listener that keeps giving the node new links or children made dispose() run without
+    // end. The two walks count their steps and, past 100000 + the pool length when the walk starts, throw instead of hanging.
+    // The node stays live with the rest of its lists, as after a throwing cleanup (#56): dispose it again once the callback
+    // stops. Every throw also takes 1000 steps from each walk still open around it, so within one copy of this module
+    // callbacks that swallow it cannot multiply nested walks: after about 100 swallowed throws (more with a larger pool) the outer walk throws too, healthy
+    // or not. A single callback that adds more than the bound also throws. Cold, declared last (LEDGER #70).
+    function throwWalkCycle() { walkDebt += 2000; throw new Error("CycleError: dispose did not settle (a cleanup or listener keeps adding dependencies or children to the node)"); }
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to
@@ -4222,6 +4229,7 @@ export function createRegistry(config) {
 // -----------------------------------------------------------------
 
 var defaultRegistry = createRegistry();
+var walkDebt = 0;   // F-LATE-2 guard: shared by every registry of this module copy (a callback may dispose across registries); declared last
 
 export function setDefaultRegistry(registry) {
     defaultRegistry = registry;

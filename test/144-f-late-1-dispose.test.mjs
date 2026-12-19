@@ -312,6 +312,8 @@ for (const name of FIXTURES) {
 // Mutants: cut from the live Signal.js (code anchors, one match each), run through every fixture, compare the lines to the clean
 // expectation. exact: the red set equals `red` (recorded research mutants); otherwise `red` must be a subset (NAMED MUTANTS).
 // pins: mutant lines pinned to the recorded research mutant output.
+// F-LATE-2 re-pin (1.6.1, LEDGER #143, 28c9a628): disposeOwned's bracket flag is bit 0 of `left` (was `top`): NOCLR NOOWNBR OWN* re-anchored,
+// the same defects, the same red lists.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 const TMPDIRS = [];
 after(() => { for (const d of TMPDIRS) rmSync(d, { recursive: true, force: true }); });
@@ -349,17 +351,17 @@ const MUTANTS = {
     // H4 notSettled: batchDepth > cascadeBatch
     NOCASC: { exact: true, red: ["hunt/RESET", "hunt3/RESETT", "hunt3/DESTROY", "hunt3/DESTROYT", "hunt3/RESETW", "probe/DBR", "probe/DBD", "probe/DBRT"], edits: [[/if \(batchDepth > cascadeBatch\) return 2;/g, () => "if (batchDepth > 0) return 2;"]] },
     // H1 disposeOwned: the cascadeBatch reset in the finally
-    NOCLR: { exact: true, red: ["hunt3/BATCHRESET"], edits: [[/finally \{ if \(top\) \{ cascadeBatch = 0; batchDepth = 0; flushShielded\(\); \} \}/g, () => "finally { if (top) { batchDepth = 0; flushShielded(); } }"]] },
+    NOCLR: { exact: true, red: ["hunt3/BATCHRESET"], edits: [[/finally \{ if \(\(left & 1\) !== 0\) \{ cascadeBatch = 0; batchDepth = 0; flushShielded\(\); \} \}/g, () => "finally { if ((left & 1) !== 0) { batchDepth = 0; flushShielded(); } }"]] },
     // H3 destroy(): cascadeBatch = 0 beside batchDepth = 0
     NODCLR: { exact: true, red: ["probe/DBR", "probe/DBD", "probe/DBRT"], edits: [[/(batchDepth = 0;\s+)cascadeBatch = 0;/g, (m, g) => g.replace(/\s+$/, "")]] },
     // H2 disposeGuarded: the old (no bracket) path at top level
     NOGUARDBR: { exact: false, red: ["hang/dispose", "rows-c1/D1-top", "rows-c1/D1-api"], edits: [[/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (true) {" + g]] },
     // H2: drop `|| isFlushing` (a dispose from a flush would open a batch: write-then-revert reverts s, C never recomputes)
     GUARDNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-G"], edits: [[/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (batchDepth !== 0) {" + g]] },
-    // H1: drop `&& !isFlushing` from disposeOwned's top test
-    OWNNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-O"], edits: [[/const top = batchDepth === 0 && !isFlushing;/g, () => "const top = batchDepth === 0;"]] },
-    // H1: top = false (disposeOwned never brackets)
-    NOOWNBR: { exact: false, red: ["hunt/THROWT", "gap2/G1-K1-D1", "gap2/G2-DS-D1"], edits: [[/const top = batchDepth === 0 && !isFlushing;/g, () => "const top = false;"]] },
+    // H1: drop `&& !isFlushing` from disposeOwned's bracket test
+    OWNNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-O"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{ left\+\+;/g, () => "if (batchDepth === 0) { left++;"]] },
+    // H1: the bracket test is false (disposeOwned never brackets)
+    NOOWNBR: { exact: false, red: ["hunt/THROWT", "gap2/G1-K1-D1", "gap2/G2-DS-D1"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{ left\+\+;/g, () => "if (false) { left++;"]] },
     // H1: flushShielded before batchDepth = 0
     OWNORDER: { exact: false, red: ["hunt/THROWT"], edits: [[/cascadeBatch = 0; batchDepth = 0; flushShielded\(\); \} \}/g, () => "cascadeBatch = 0; flushShielded(); batchDepth = 0; } }"]] },
     // H5 snapshot(): the pre-Q10 order (flush / batch / track test first)
@@ -372,19 +374,19 @@ const MUTANTS = {
     // H2 disposeGuarded: the bracket opens WITHOUT a fresh batch epoch (the cleanup's write-then-revert then reverts s: C recomputes)
     GUARDNOEPOCH: { exact: true, red: ["rows-new/EPOCH-G"], edits: [[lit("        batchEpoch = (batchEpoch + 1) | 0;\n        if (batchEpoch === 0) batchEpoch = 1;\n        batchDepth = 1;\n        disposeDepth++;"), () => "        batchDepth = 1;\n        disposeDepth++;"]] },
     // H1 disposeOwned: the same, no fresh epoch at the owner bracket
-    OWNNOEPOCH: { exact: true, red: ["rows-new/EPOCH-O"], edits: [[lit("if (top) { batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1;"), () => "if (top) { batchDepth = 1;"]] },
+    OWNNOEPOCH: { exact: true, red: ["rows-new/EPOCH-O"], edits: [[lit("left++; batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1;"), () => "left++; batchDepth = 1;"]] },
     // H6 flushShielded: the saved observer is restored without the gen check (anchored on flushShielded's try: the restore text recurs)
     NOGENOBS: { exact: true, red: ["rows-new/NOGEN-O"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+)currentObserver = \(po !== null && po\.gen === pg\) \? po : null;/g, (m, g) => g + "currentObserver = po;"]] },
     // H2 disposeGuarded: the closing flush runs before batchDepth = 0 (a bystander write / reset sees an open bracket)
     GUARDORDER: { exact: true, red: ["rows-new/BT-W", "rows-new/BT2-W", "rows-new/LATE-G"], edits: [[lit("finally { disposeDepth--; batchDepth = 0; flushShielded(); }"), () => "finally { disposeDepth--; flushShielded(); batchDepth = 0; }"]] },
     // H1 disposeOwned: a throw out of the closing flush is swallowed (the dispose must surface it, #64)
-    OWNSWALLOW: { exact: false, red: ["rows-new/OWN-BT"], edits: [[lit("        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; try { flushShielded(); } catch (e) {} } }"]] },
+    OWNSWALLOW: { exact: false, red: ["rows-new/OWN-BT"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; try { flushShielded(); } catch (e) {} } }"]] },
     // H1 disposeOwned: the bracket close is no longer in a finally (a throwing child cleanup leaves the bracket open)
-    OWNFINALLYDROP: { exact: true, red: ["rows-new/OWN-BT", "rows-new/OWN-T1"], edits: [[lit("        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally {} if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); }"]] },
+    OWNFINALLYDROP: { exact: true, red: ["rows-new/OWN-BT", "rows-new/OWN-T1"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally {} if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); }"]] },
     // H2 disposeGuarded: the closing flush runs before batchDepth = 0, which stays in a finally (closed late, not left open)
     GUARDLATEFIN: { exact: true, red: ["rows-new/LATE-G"], edits: [[lit("finally { disposeDepth--; batchDepth = 0; flushShielded(); }"), () => "finally { disposeDepth--; try { flushShielded(); } finally { batchDepth = 0; } }"]] },
     // H1 disposeOwned: the same late close at the owner bracket
-    OWNLATEFIN: { exact: true, red: ["rows-new/LATE-O"], edits: [[lit("        } finally { if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if (top) { cascadeBatch = 0; try { flushShielded(); } finally { batchDepth = 0; } } }"]] },
+    OWNLATEFIN: { exact: true, red: ["rows-new/LATE-O"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; try { flushShielded(); } finally { batchDepth = 0; } } }"]] },
 };
 // recorded research mutant lines (F/r15/c19/C19-<M>/*.txt, C18 for NODCLR): the mutant's own line for each red row
 const PINS = MUTLINES;

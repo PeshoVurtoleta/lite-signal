@@ -161,8 +161,9 @@ const load = async (text, id) => {
 // (cut from the live file by this test's ANCHOR / REPL, the anchor still once; the ANCHOR line itself is unchanged)
 // F-ERR-1 re-pin (1.6.1, LEDGER #133, flushEffects count-first): 04a4fde3 -> 704723dc; thunkgen 7260a219 -> abde20fa (same cut)
 // L-7 re-pin (1.6.1, LEDGER #80 L-7, gen test in disposeNode's dep walk): 704723dc -> 226df6be; thunkgen abde20fa -> 9932c2bb (same cut)
-describe('KERNEL: dead scheduled thunk on the frozen tree (226df6be)', () => {
-    it('frozen tree sha256/8 is 226df6be', () => assert.equal(sha8(SRC), '226df6be'));
+// F-LATE-2 re-pin (1.6.1, LEDGER #143, dispose walk guard): 226df6be -> 28c9a628; thunkgen 9932c2bb -> b0a267d9 (same cut)
+describe('KERNEL: dead scheduled thunk on the frozen tree (28c9a628)', () => {
+    it('frozen tree sha256/8 is 28c9a628', () => assert.equal(sha8(SRC), '28c9a628'));
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivers no body, successor B runs its own', async () => {
             const K = await load(SRC, 'ctl-' + phase);
@@ -190,9 +191,9 @@ const ANCHOR = '                    if (node.gen === gen && (node.flags & 2 /* F
 const REPL = '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n';
 
 describe('MUTANT: thunkgen (drop `node.gen === gen && `) is caught by the stale-thunk shape', () => {
-    it('anchor occurs exactly once; mutant sha256/8 is 9932c2bb', () => {
+    it('anchor occurs exactly once; mutant sha256/8 is b0a267d9', () => {
         assert.equal(count(SRC, ANCHOR), 1);
-        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '9932c2bb');
+        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), 'b0a267d9');
     });
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivery runs successor B body (A->B+1, B->0)', async () => {

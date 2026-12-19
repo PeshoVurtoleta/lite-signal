@@ -610,7 +610,8 @@ test('139 MF-m: the first receiver-blind site is seen by the census only', () =>
     const t = mutate(TEXT, [dropComment(a)], 'MF-m');
     check(checkFlags(t), ['R6-iv total 110 != 111', 'R6-iv ' + a.name + ' ' + (n - 1) + ' != ' + n], 'MF-m at L' + a.line + ' ' + a.name);
     const blind = M.sites.filter((s) => rule3(mutate(TEXT, [dropComment(s)], 'MF-m')).length === 0);
-    assert.equal(blind.length, 17, 'MF-m blind count: ' + blind.length + '\n' + blind.map((s) => 'L' + s.line + ' ' + s.name).join('\n'));
+    // F-LATE-2 (1.6.1, LEDGER #143): 17 -> 16. disposeNode's COMPUTING test now reads `node.flags` (was the local `f`), so rule 3 sees its receiver.
+    assert.equal(blind.length, 16, 'MF-m blind count: ' + blind.length + '\n' + blind.map((s) => 'L' + s.line + ' ' + s.name).join('\n'));
 });
 
 // 16
