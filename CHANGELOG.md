@@ -6,36 +6,131 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed -- engine: a nested effect no longer runs before its queued owner (F-GL-1, LEDGER #93)
+### Fixed -- engine: `dispose()` throws instead of hanging (F-LATE-2, LEDGER #143)
 
-- **The problem.** A nested effect could run before the queued effect that was about to dispose it:
-  `batch(() => { user.set(null); on.set(false); })` ran the inner effect first, and it threw on `null`.
-- **The rule.** Within one flush an effect never runs while an effect that owns it (directly, or through owned
-  computeds) is queued to re-run; the owner runs first, and an effect its re-run disposes does not run. Mechanism:
-  before a flush entry runs an owned effect, its queued effect owners (queued, not running, no scheduler) run
-  outermost first, each at most once (`runQueuedOwners`, a cold helper; one added line in `flushEffects`).
-- **Limits (not covered).** Owners with a scheduler; a child with a deferred scheduler whose thunk the caller runs
-  while its owner is queued; a write made after the child already ran; a child owned by a computed that no queued
-  effect owns; `createRoot` / `createScope` children (no owner); a child whose cleanup throws (LEDGER #56): the owner's
-  run fails (its body is skipped, its error is the cleanup's) and the child stays live and runs with the new state.
-- **Gate (DETERMINISTIC).** `test/142-f-gl-1-order.test.mjs`, 48 tests: 32 order rows (19 owner-first rows, B1 of
-  LEDGER #142 among them; the B2 sanity row; 11 REPORT pins of the boundaries; E3 KNOWN), mutant-killing rows, a
-  must-fail control, a both-throw row, a zero-GC walk row and two retention rows.
-- **Numbers (REPORTED, this cycle, untimed).** `Signal.js` 1ba7a831 -> cb17aa7c; `flushEffects` 415 -> 443 B (cap 460),
-  new cold helper `runQueuedOwners` 254 B. Full suite after the commit (265c998): 4862 tests, 4846 pass, 0 fail,
-  16 skipped. Nothing was timed: this entry makes no speed claim.
-- **Docs.** `README.md` (Effect), `llms.txt` (Effect, maxFlushPasses), `Signal.d.ts` (`effect` JSDoc,
-  both declarations).
+- **The problem.** A callback that runs during a disposal and both writes a source of the node and reads the node again
+  gave the node new dependencies or children as fast as `dispose()` removed them; a child's cleanup that kept adding
+  children to its owner did the same. `dispose()` never returned. In 1.6.0; 1.5.2 has neither loop.
+- **The fix.** The two walks of a disposal (a node's dependencies, its owned children) count their steps. Past 100000
+  plus the length of the pool at the start of the walk they throw `CycleError: dispose did not settle (...)`. The node
+  stays live, as after a cleanup that throws (LEDGER #56): once the callback has stopped, dispose it again, with
+  `dispose(handle)` for an effect or a `createScope` (the handle itself works only once). That does not reach an owned
+  child whose own disposal threw: dispose it by its own handle, or call `reset()`.
+- **What can break.** A program whose callback gives a node more than about 100000 new dependencies or children while
+  that node is being disposed, or that catches more than about 100 of these errors inside one disposal, now throws.
+- **KNOWN.** With `onCapacityExceeded: "grow"` and a cleanup that adds two or more children every time, `reset()`, an
+  owner that never ran, and bodies or cleanups that make the engine start the disposal again can still run out of
+  memory, as in 1.6.0 (list: README, dispose). `test/147` pins eight such cases.
+- **Gate (DETERMINISTIC).** `test/147-f-late-2-walk-guard.test.mjs`, 234 tests.
+- **Numbers (REPORTED, this cycle, untimed, node v26.8.2, darwin arm64).** `Signal.js` 226df6be -> 28c9a628.
+  `disposeNode` 727 -> 788 B, `disposeOwned` 191 -> 260 B, new cold helper `throwWalkCycle` 29 B; the hot bodies are
+  unchanged. Deepest owner chain `dispose()` tears down, 1.6.0 -> now: 3118 -> 2966 levels cold, 4792 on both after 30
+  disposals, 6927 -> 7791 after 2000. Full suite on 5ab2656: 5432 tests, 5416 pass, 0 fail, 16 skipped. Nothing was
+  timed: this entry makes no speed claim.
 
-### Changed -- engine: effect run order and flush error order (F-GL-1, LEDGER #93 / #111 (4))
+### Fixed -- engine: an effect created while a node is being disposed keeps its subscriptions (LEDGER #80 L-7)
 
-- **Run order.** No order between unrelated effects is promised beyond the owner rule, and an owner can now run before
-  an unrelated effect queued ahead of it. Row U1 (`test/142`): after the `|`, before `i2, z1, O, i2`; now
-  `O, i2, z1` (1ba7a831 -> cb17aa7c).
-- **Error order.** An owner that throws while run early records its own flush error (one error, where it ran) and the
-  child's entry continues. A flush's errors follow the order the effects ran: row E4, 1ba7a831 `AGG[I;Z;O]` ->
-  cb17aa7c `AGG[O;Z]`. One error is still rethrown as-is; two or more become an `AggregateError` ("Effects threw during
-  flush"). The rows of `test/119` (queue-order aggregate) have no owner effect and are unchanged.
+- **The problem.** While a node was being disposed, an `onDisconnect` callback (or a graph-mutation listener) that
+  disposed the same node again and then created an effect got an effect that ran once and never again, with no error. A
+  computed created and read there kept its first value. Also in 1.6.0. On 1.5.2 the same program also damages the pool:
+  `activeLinks` can read -1, and `dispose()` or a later write can throw a `TypeError`.
+- **The fix.** The disposal stops walking a node's sources once the node is gone.
+- **Not covered.** The same program from a listener of the "node disposed" event (op 2), LEDGER #80 L-6.
+- **Gate (DETERMINISTIC).** `test/146-l7-slot-reuse.test.mjs`, 108 tests.
+- **Numbers (REPORTED, this cycle, untimed).** `Signal.js` 704723dc -> 226df6be, `disposeNode` 714 -> 727 B, no other
+  body changed.
+
+### Fixed -- engine: a clean write no longer throws an earlier flush's error, or `null` (F-ERR-1, LEDGER #133)
+
+- **The problem.** After a stack overflow inside a flush, a later clean `set()` could throw `null`, or the errors of the
+  flush that had overflowed. Present in 1.6.0.
+- **The fix.** `flushEffects` zeroes its error count before any step that can overflow. Which error is thrown, its
+  identity and the order of an `AggregateError` do not change.
+- **Limits (not covered).** If the overflow lands between two queued effects, the ones behind it stay queued, no later
+  change schedules them, and `snapshot()` refuses, until `registry.reset()` (LEDGER #153). If collecting the errors
+  itself overflows, the write throws the `RangeError` and that flush's errors are lost; they can stay reachable until
+  later errors overwrite them or `destroy()`.
+- **Gate (DETERMINISTIC).** `test/145-f-err-1-overflow.test.mjs`, 25 tests, with the old engine as must-fail control.
+- **Numbers (REPORTED, this cycle, untimed).** `Signal.js` 04a4fde3 -> 704723dc, `flushEffects` 443 -> 440 B (cap 460),
+  no other body changed.
+
+### Docs -- KNOWN limits of disposal (LEDGER #56, #154-#156)
+
+- **Orphan child (LEDGER #156, 1.6.0 too, ruled KNOWN for 1.6.1).** An effect or computed that a node's own
+  `onCleanup` creates with `runWithOwner` on that same node while the node is being disposed outlives the node, and
+  every later `reset()` throws `no progress` until the child is disposed by its own handle.
+- **`watch()` / `when()` (LEDGER #155, 1.6.0 too).** One whose `stop()` threw once stays live until `reset()` or
+  `destroy()`.
+- **Stack limit (LEDGER #154; 1.6.0 has the same line).** A computed whose cleanup throws near the stack limit can
+  report `Circular dependency` from then on.
+- **Where.** `README.md` (Effect, dispose, reset / destroy, error bullets), `llms.txt` (dispose, reset(), throwing
+  cleanup), `Signal.d.ts` (`dispose`, `reset`), `LEDGER.md` (#151-#157 new; #56, #64, #80, #132, #133, #143, #144
+  amended).
+
+### Fixed -- engine: writes made during a top-level disposal no longer re-run the node it disposes (F-LATE-1, LEDGER #132 / #143)
+
+- **The problems.** (1) A cleanup, or an `onDisconnect` listener, that wrote a dependency of the node being disposed
+  re-ran that node's body inside its own disposal (LEDGER #132, also in 1.5.2), and a child the late body created
+  outlived the node (row L1 on cb17aa7c: `body 1 kids 1 live 2`). After such an orphan, `reset()` threw `reset: no
+  progress` (row L3). (2) A 1.5.2 -> 1.6.0 regression (first bad commit fc1f826, the pop-from-front dep walk): an
+  `onDisconnect` listener of one dep that writes another dep of the node being disposed looped without bound, each
+  unlink re-running the body, which re-linked the dep. The probe (`hang/dispose`) stops the loop at 50 body runs: on
+  cb17aa7c `body 50 onDisconnect 51 live 3` (the 50 is the probe's cap, not the loop's limit); on 1.5.2 (f8dd50f8)
+  `body 1 onDisconnect 1`, no loop; on 1.6.0 (29ce87f7) it loops.
+- **The rule.** A disposal that starts outside `batch()` and outside a running flush runs as a batch: a `dispose()`
+  call, an effect handle or a `createScope` disposer, `effect()`'s first-run-throw dispose, or an owner's re-run
+  disposing the children it created. Writes made by cleanups and by `observeObservers` / `onGraphMutation` listeners
+  during it only queue; the effects they reach run once, after the disposed nodes are gone (before `dispose()`
+  returns; for an owner's re-run, before its body runs again). The `batch()` revert applies: a cleanup that writes and
+  sets back wakes nothing. A disposed node's body is not run again by those writes and no child outlives it. Inside
+  `batch()` or a running flush the writes queue for it, as before; the owner's own `onCleanup` on a re-run is not part
+  of the rule: outside `batch()` and outside a running flush its writes still flush at once. Mechanism:
+  `disposeGuarded` and `disposeOwned` bracket a top-level disposal like a batch and close it with one flush, run by a
+  cold helper (`flushShielded`) with no current observer or owner.
+- **KNOWN (not fixed).** A scheduler thunk handed out before the disposal and run during it by a cleanup or listener
+  still runs a stale node's body; a child it creates outlives the node, and a later `reset()` can throw `no progress`
+  (rows TH, THB, D2, D6, D7). A stale disposing computed read from a cleanup or listener still runs its body (row PL1);
+  a read while it is not stale returns the cached value (PL2). A callback that does either again and again no longer
+  hangs: `dispose()` throws (the entry on LEDGER #143 above). A cleanup that throws still leaves its effect live (LEDGER
+  #56, unchanged).
+- **Gate (DETERMINISTIC).** `test/144-f-late-1-dispose.test.mjs`: 181 tests and 21 named mutants; on cb17aa7c 97 pass
+  and 84 fail. Re-pinned from runs on 04a4fde3: `test/58` P7, `test/125` EXP.nest and CTLR1RC, `test/140` / `141`
+  (variable census), `test/89`, `test/45` (22 kernel shas), `parity.json`, `soak-calibration.json`.
+- **Numbers (REPORTED, this cycle, untimed, node v26.8.2).** `Signal.js` cb17aa7c -> 04a4fde3.
+  `disposeOwned` 99 -> 191 B, `disposeGuarded` 49 -> 149 B, new cold helper `flushShielded` 116 B;
+  the hot bodies are unchanged (cap 460 untouched).
+  Maglev no longer inlines `disposeOwned` at `runCleanup`; TurboFan still inlines it into `executeEffect`. Full suite on
+  cf08824: 5065 tests, 5049 pass, 0 fail, 16 skipped. Nothing was timed: this entry makes no speed claim.
+- **Docs.** `README.md` (Effect, dispose, Batch, counters table, snapshot, D-ERR bullet, FAQ), `llms.txt`
+  (dispose, Batch, counters, D-ERR, snapshot reasons), `Signal.d.ts`
+  (`dispose`, `effect`, `onCleanup`, `batch`, `snapshot` JSDoc),
+  `LEDGER.md` (#132 fixed; #143-#150; amendments to #34, #56, #64, #68, #70, #80).
+
+### Changed -- engine: when effects run around a disposal, and two refusal messages (F-LATE-1, LEDGER #132)
+
+- **Flush timing.** An effect reached by a write from a cleanup during a top-level disposal now runs after the cleanup
+  ends, not at the write. Row TM (`test/144`): `E2,cleanup-after-write,dispose-returned` ->
+  `cleanup-after-write,E2,dispose-returned`. Row Q3-O1: `cl,O1,cl-end,returned` -> `cl,cl-end,O1,returned`. The revert
+  rule of `batch()` applies: row Q3-O2, `O1,O0,returned` -> `returned`.
+- **Owner re-run order.** The children are disposed and the closing flush runs before the owner's body runs again.
+  Probe CHILD-CL (REPORTED, `.handoff/docs-flate/probes/`, not gated): `cl,E1,cl-end,body` -> `cl,cl-end,E1,body`.
+  The owner's own `onCleanup` is unchanged (probe OWN-CL, both builds: `cl,E1,cl-end,body`). `test/125` nest/write rows:
+  `E2:1` moved from before `X:disposed` to after `Y:created`.
+- **Left-over queue.** Effects left queued by an aborted flush run once in the next top-level dispose's closing
+  flush (`test/58` P7); before, on the next write.
+- **Errors.** An error thrown by the closing flush replaces one in flight, as `batch()` does (LEDGER #64); row
+  BT (`got Y`) is unchanged, row OWN-BT (new): a cleanup throws X, the flush's effect throws Y, the disposal surfaces Y.
+  An effect's error raised by a cleanup's write no longer aborts that cleanup and the disposal: BT2 live nodes
+  3 -> 2, Q4-E3 `err o  live 3` -> `err o after-set live 2`.
+- **Snapshot reasons.** `snapshot()` from a cleanup of a dispose that runs inside `batch()` or a flush now says
+  `(dispose in progress)` (rows SNAPB, SNAPF; before `(flush/batch/track in progress)`). The same for a cleanup run
+  by `reset()` (probe SNAP-RESET, REPORTED, no gate row). The message of a top-level dispose did not change (`test/76`
+  D-B2 rows as pinned). A cleanup of an owner's re-run cascade still says `(flush/batch/track in progress)`.
+- **Retention (LEDGER #68).** A write made by such a cleanup now counts as a write in a batch: the value the signal
+  held stays reachable until its next batched write or disposal (probes RET-dispose, RET-cascade: retained, base
+  collected; REPORTED, no gate row).
+- **Counter.** `batchEpoch` now also bumps once per top-level disposal and per top-level owner re-run that has
+  children, so it reaches the int32 boxing band of LEDGER #34 sooner; the README counters row is updated.
 
 ### Fixed -- soak: rss gate floors each lane's band by the run (LEDGER #92; dev-only, not shipped)
 
@@ -68,6 +163,37 @@ This project follows [Semantic Versioning](https://semver.org/).
   boundaries clean (tracker 0 / weakAlive 0).
 - **LATER (ruled, not done).** An engagement-margin rule (floor - band >= 128 MB), after the first nightly
   `teeth:long` shows the ubuntu gap; engagement on ubuntu is proven only by that run.
+
+### Fixed -- engine: a nested effect no longer runs before its queued owner (F-GL-1, LEDGER #93)
+
+- **The problem.** A nested effect could run before the queued effect that was about to dispose it:
+  `batch(() => { user.set(null); on.set(false); })` ran the inner effect first, and it threw on `null`.
+- **The rule.** Within one flush an effect never runs while an effect that owns it (directly, or through owned
+  computeds) is queued to re-run; the owner runs first, and an effect its re-run disposes does not run. Mechanism:
+  before a flush entry runs an owned effect, its queued effect owners (queued, not running, no scheduler) run
+  outermost first, each at most once (`runQueuedOwners`, a cold helper; one added line in `flushEffects`).
+- **Limits (not covered).** Owners with a scheduler; a child with a deferred scheduler whose thunk the caller runs
+  while its owner is queued; a write made after the child already ran; a child owned by a computed that no queued
+  effect owns; `createRoot` / `createScope` children (no owner); a child whose cleanup throws (LEDGER #56): the owner's
+  run fails (its body is skipped, its error is the cleanup's) and the child stays live and runs with the new state.
+- **Gate (DETERMINISTIC).** `test/142-f-gl-1-order.test.mjs`, 48 tests: 32 order rows (19 owner-first rows, B1 of
+  LEDGER #142 among them; the B2 sanity row; 11 REPORT pins of the boundaries; E3 KNOWN), mutant-killing rows, a
+  must-fail control, a both-throw row, a zero-GC walk row and two retention rows.
+- **Numbers (REPORTED, this cycle, untimed).** `Signal.js` 1ba7a831 -> cb17aa7c; `flushEffects` 415 -> 443 B (cap 460),
+  new cold helper `runQueuedOwners` 254 B. Full suite after the commit (265c998): 4862 tests, 4846 pass, 0 fail,
+  16 skipped. Nothing was timed: this entry makes no speed claim.
+- **Docs.** `README.md` (Effect), `llms.txt` (Effect, maxFlushPasses), `Signal.d.ts` (`effect` JSDoc,
+  both declarations).
+
+### Changed -- engine: effect run order and flush error order (F-GL-1, LEDGER #93 / #111 (4))
+
+- **Run order.** No order between unrelated effects is promised beyond the owner rule, and an owner can now run before
+  an unrelated effect queued ahead of it. Row U1 (`test/142`): after the `|`, before `i2, z1, O, i2`; now
+  `O, i2, z1` (1ba7a831 -> cb17aa7c).
+- **Error order.** An owner that throws while run early records its own flush error (one error, where it ran) and the
+  child's entry continues. A flush's errors follow the order the effects ran: row E4, 1ba7a831 `AGG[I;Z;O]` ->
+  cb17aa7c `AGG[O;Z]`. One error is still rethrown as-is; two or more become an `AggregateError` ("Effects threw during
+  flush"). The rows of `test/119` (queue-order aggregate) have no owner effect and are unchanged.
 
 ### Changed -- engine source form: FLAG_* literals and registry var (r1; no API change)
 

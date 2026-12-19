@@ -411,7 +411,8 @@ export interface RegistryConfig {
 export interface Registry {
     signal<T>(initial: T, opts?: SignalOptions<T>): Signal<T>;
     computed<T>(fn: () => T, opts?: ComputedOptions<T>): Computed<T>;
-    /** Create and run an effect. Run order (owner first, 1.6.1, LEDGER #93) and its limits: see {@link effect}. */
+    /** Create and run an effect. Run order (owner first, 1.6.1, LEDGER #93) and its limits: see {@link effect}.
+     *  Writes made during a disposal of an effect: see {@link Registry.dispose}. */
     effect(fn: () => void, opts?: EffectOptions): Dispose;
     /** Allocation-light, non-callable signal (1.5.0). See {@link SignalBox}. */
     signalBox<T>(initial: T, opts?: SignalOptions<T>): SignalBox<T>;
@@ -526,6 +527,27 @@ export interface Registry {
      * createScope disposer from another registry -- is invoked and disposes its
      * own node in its own registry.
      * Passing an unrelated value is also a safe no-op.
+     *
+     * Disposal runs as a batch (1.6.1, LEDGER #132): a disposal that starts outside batch() and outside a
+     * running flush (this call, an effect handle, or an owner's re-run disposing the children it created)
+     * queues the writes its cleanups and its observeObservers / onGraphMutation listeners make, and the
+     * effects they reach run once after the disposed nodes are gone; a disposed node's body is not run
+     * again by those writes.
+     * An error thrown by that closing flush replaces one in flight, as in batch(). The owner's own
+     * onCleanup on a re-run is not covered. KNOWN: a cleanup or listener that runs a scheduler thunk
+     * handed out before the disposal, or reads a disposing computed, while that node is stale still runs
+     * the body. Details and limits: README 'Effect' / llms.txt.
+     *
+     * An effect handle or a createScope disposer works only once. If it throws (a cleanup threw, or the
+     * bound below was hit) the node stays live: call `dispose(handle)`. That does not reach an owned child
+     * whose own disposal threw: it stays live, off its owner's list, until you dispose it by its own handle
+     * or call reset(). A watch() / when() whose stop threw stays live until reset() or destroy() (KNOWN,
+     * LEDGER #155).
+     *
+     * @throws Error with a message that starts with `CycleError: dispose did not settle` (1.6.1, LEDGER
+     *   #143) when a cleanup or listener keeps adding dependencies or children to the node being disposed,
+     *   past 100000 steps plus the pool length in one walk. 1.6.0 never returned. The node stays live;
+     *   dispose it again once the callback has stopped. Limits: README 'dispose'.
      */
     dispose(api: Disposable): void;
     /**
@@ -539,7 +561,7 @@ export interface Registry {
      * behind the capture, or is 0; a re-evaluation more than 2^32 - 2^29 versions after
      * the capture is missed.
      *
-     * Retention (KNOWN, 1.6.0, LEDGER #68): a signal written in a batch keeps the value it held before the batch strongly reachable until it is written in a later batch or disposed (a write outside any batch never captures the value it replaces, but does not release a value already held), so a large replaced object stays alive until then.
+     * Retention (KNOWN, 1.6.0, LEDGER #68): a signal written in a batch keeps the value it held before the batch strongly reachable until it is written in a later batch or disposed (a write outside any batch never captures the value it replaces, but does not release a value already held), so a large replaced object stays alive until then. Since 1.6.1 a write made by a cleanup or listener during a top-level disposal counts as a write in a batch here (see {@link Registry.dispose}).
      */
     batch<T>(fn: () => T): T;
     untrack<T>(fn: () => T): T;
@@ -600,7 +622,8 @@ export interface Registry {
      *  or computed that read it runs again; a non-catching computed reader's caller sees the fresh value; the
      *  error reaches only that body) and the next read re-runs the body. `peek()` / box `peek()` is not a reader
      *  (as `untrack`): it delivers and consumes the error and marks nothing. A throw on the dispose path
-     *  rethrows and leaves the node live. */
+     *  rethrows and leaves the node live. On a disposal outside batch() and outside a flush, the writes `fn`
+     *  makes queue until the node is gone (1.6.1; see {@link Registry.dispose}). */
     onCleanup(fn: () => void): void;
     stats(): RegistryStats;
     /**
@@ -639,7 +662,9 @@ export interface Registry {
      * @throws AggregateError `[lite-signal] reset: cleanups kept creating nodes (...)` or
      *   `[lite-signal] reset: no progress (...)` past `maxFlushPasses` counted rounds (only
      *   rounds that create nodes or make no progress count); survivors stay live and every
-     *   collected error is carried, an error of batch()'s closing flush last.
+     *   collected error is carried, an error of batch()'s closing flush last. KNOWN (LEDGER #156): a
+     *   child that a node's own onCleanup created with runWithOwner on that same node during its
+     *   disposal makes every reset() throw "no progress" until the child is disposed by its handle.
      * @throws Error `[lite-signal] reset: graph not settled (<reason>)`, before any state is
      *   touched, while a flush, dispose or reset, batch, computed / effect body or
      *   onGraphMutation listener is in flight.
@@ -660,8 +685,10 @@ export interface Registry {
      * OPEN exception: a body that disposed its own node (LEDGER #53).
      * `(dispose in progress)`: inside an `onCleanup` during a dispose or its owner
      * cascade (a handle's dispose, `dispose()`, or `effect()`'s first-run-throw
-     * dispose); a cleanup run by `reset()` gets `(flush/batch/track in progress)` (reset() runs
-     * inside batch()); `destroy()` runs no cleanups.
+     * dispose) or during `reset()`, also when that dispose runs inside a batch or a
+     * flush (since 1.6.1; before, a dispose inside a batch or a flush and a cleanup run
+     * by `reset()` read `(flush/batch/track in progress)`); a cleanup of an owner's
+     * re-run cascade reads `(flush/batch/track in progress)`; `destroy()` runs no cleanups.
      * `(onGraphMutation listener running)`: inside an `onGraphMutation` listener.
      * `(scheduled effect run pending)`: while
      * any effect has a scheduled run pending (queued, or its first scheduled run not
@@ -787,7 +814,8 @@ export function computed<T>(fn: () => T, opts?: ComputedOptions<T>): Computed<T>
  * runs while an effect that owns it (directly, or through owned computeds) is queued to re-run; the owner runs
  * first, and an effect its re-run disposes does not run. No order between unrelated effects is promised beyond
  * that, so an owner can run before an unrelated effect queued ahead of it; a flush's errors follow the run
- * order. Limits: README 'Effect' / llms.txt.
+ * order. Limits: README 'Effect' / llms.txt. Writes made during a disposal of an effect (1.6.1): see
+ * {@link Registry.dispose}.
  */
 export function effect(fn: () => void, opts?: EffectOptions): Dispose;
 /** Allocation-light, non-callable signal (1.5.0), bound to the default registry. See {@link SignalBox}. */
@@ -823,7 +851,7 @@ export function dispose(api: Disposable): void;
  * behind the capture, or is 0; a re-evaluation more than 2^32 - 2^29 versions after
  * the capture is missed.
  *
- * Retention (KNOWN, 1.6.0, LEDGER #68): a signal written in a batch keeps the value it held before the batch strongly reachable until it is written in a later batch or disposed (a write outside any batch never captures the value it replaces, but does not release a value already held), so a large replaced object stays alive until then.
+ * Retention (KNOWN, 1.6.0, LEDGER #68): a signal written in a batch keeps the value it held before the batch strongly reachable until it is written in a later batch or disposed (a write outside any batch never captures the value it replaces, but does not release a value already held), so a large replaced object stays alive until then. Since 1.6.1 a write made by a cleanup or listener during a top-level disposal counts as a write in a batch here (see {@link Registry.dispose}).
  */
 export function batch<T>(fn: () => T): T;
 export function untrack<T>(fn: () => T): T;
