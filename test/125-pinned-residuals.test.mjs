@@ -1,6 +1,6 @@
 // 125-pinned-residuals.test.mjs -- b230 U3 B2 (F-b224-1 ALL3x pinned-slot fix): behaviour rows, Part 2 (Part 1 = test/124).
 // Families: A-R1-{HAZ1,FIRST,NEST,UNWIND,UDESTROY}; A-ARM-THROW-{RE,RC,FE,FC}; A-ARM-RESET (+ ZEROARM controls); A-L34 (+ honest
-// A-L34-LATCH, no teeth claimed); A-KNOWN-{L6,L7,L21,L21B,L22,L24,L37,L38,R1CAV,R1CAP}; A-INSTR-{O1,O1c,O1f} + firing controls;
+// A-L34-LATCH, no teeth claimed); A-KNOWN-{L6,L21,L21B,L22,L24,L37,L38,R1CAV,R1CAP}; L7 FIXED (1.6.1, same describe); A-INSTR-{O1,O1c,O1f} + firing controls;
 // reach rows for B1's CTLX-NOLOOP / CTLX-NOPAIR / CTLR1D / CTLR1{RE,RC,FE,FC}; A-RETAIN. A-ZGC lives in fixtures/b228/gc-child.mjs
 // (a --expose-gc --single-threaded child; spawned by the last describe here).
 // Oracle: EXP below = the b229 U2 outputs on the coded build (.handoff/b228/u2/out/{probes,new}/*.jsonl, run from the research probes
@@ -178,9 +178,9 @@ const EXP = {
     {"row":"L6-OP2/signal","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L6-OP2/effect","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L7-DW/onDisconnect/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L7-DW/op4/rdispose","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L2122-EQ/signal","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L2122-EQ/box","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L24-OP1/computed","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
@@ -203,9 +203,9 @@ const EXP = {
     {"row":"L6-OP2/signal","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L6-OP2/effect","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L7-DW/onDisconnect/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
@@ -460,12 +460,19 @@ describe("A-L34-LATCH (honest row, NO teeth claimed: the effect-handle `Ph()` re
 });
 
 // ---------------------------------------------------------------- A-KNOWN (full measured defect; KNOWN = still defective by design)
-const KNOWN = { L6: /^L6-OP2\//, L7: /^L7-DW\//, L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
+const KNOWN = { L6: /^L6-OP2\//, L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
 describe("A-KNOWN: the user-callback LOCALS holders stay KNOWN (full-output deepEqual of the measured defect)", () => {
   for (const [id, re] of Object.entries(KNOWN)) for (const pol of POLS) it(id + " x " + pol, async () => {
     const want = byPol(EXP.locals, pol).filter((r) => re.test(r.row));
     assert.ok(want.length >= 1);
     assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => re.test(r.row))), want);
+  });
+  // L7 FIXED (1.6.1, LEDGER #80 L-7): the dep walk of disposeNode stops when node.gen moved; the 4 rdispose rows flipped on 226df6be
+  // (Y1 true, defect false, 1 link), the 4 call rows are unchanged. Gate with the control: test/146.
+  for (const pol of POLS) it("L7 FIXED x " + pol, async () => {
+    const want = byPol(EXP.locals, pol).filter((r) => /^L7-DW\//.test(r.row));
+    assert.deepEqual([want.length, want.some((r) => r.defect)], [4, false]);
+    assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => /^L7-DW\//.test(r.row))), want);
   });
   for (const pol of POLS) it("L21B x " + pol + " (second equals inside batch(); 16 rows, yRuns 2 on the disposing rows)", async () => {
     const want = byPol(EXP.l21b, pol);

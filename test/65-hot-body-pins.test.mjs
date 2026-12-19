@@ -61,12 +61,14 @@ const SRC = readFileSync(KPATH, 'utf8');
 // HOT_BODY_PRINT run .handoff/f-gl-1/b23/t65-landed.log; bytecode 415 -> 443 B; runQueuedOwners is a cold helper, not pinned here; other 13 unchanged).
 // flushEffects re-pinned on 704723dc (F-ERR-1, LEDGER #133: the error count is zeroed before the nulling loop and the splice;
 // bytecode 443 -> 440 B, node v26.8.2, .handoff/f-err-133/evidence/r2/recut.log; other 13 unchanged).
+// disposeNode re-pinned on 226df6be (L-7, LEDGER #80: `node.gen === g` in the dep-walk condition; bytecode 714 -> 727 B, --no-lazy,
+// node v26.8.2, .handoff/l7/evidence/h1.log; other 13 unchanged).
 const PINS = {
     flushEffects: { sha16: '79e3b82e5aa3daee', bytes: 2785 },
     executeEffect: { sha16: '6f0c554671c467c1', bytes: 4580 },
     createNode: { sha16: '445ea19c7f592a89', bytes: 3796 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
-    disposeNode: { sha16: '705662f8ca1aa494', bytes: 7450 },
+    disposeNode: { sha16: '22dd9002562fa679', bytes: 7468 },
     effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
     pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
     refreshComputed: { sha16: '08c749551d1dc704', bytes: 5631 },

@@ -374,43 +374,38 @@
   }
  },
  "provenance": {
-  "date": "2026-12-19T04:28:39.896Z",
-  "gitHead": "cf08824629c4d15c276ae07f862fb63db98e6b53",
+  "date": "2026-12-19T06:08:38.433Z",
+  "gitHead": "4e10dcfd0425fd22b117210479ad9a4d52bad78b",
   "gitDirty": [
    " M Signal.js",
-   " M bench/soak/calibration/soak-calibration.json",
    " M bench/soak/parity.json",
-   " M test/118-hot-body-budget.test.mjs",
-   " M test/122-inlined-sets.test.mjs",
    " M test/45-soak-teeth.test.mjs",
    " M test/65-hot-body-pins.test.mjs",
    " M test/89-soak-scheduler.test.mjs",
-   " M test/fixtures/audf-g1-child.mjs",
-   "?? test/145-f-err-1-overflow.test.mjs",
-   "?? test/fixtures/Signal-04a4fde3.js"
+   "?? test/146-l7-slot-reuse.test.mjs"
   ],
-  "engineSha256": "704723dc094789e3683e0d941d30e4d9e6ad23cec7dfdf49d62c880176e289ce",
+  "engineSha256": "226df6be7026f907ef029f7c8d314c081f603b429faf3e60ef494248d7cbd0ef",
   "engineNote": "sha256 of <root>/Signal.js (the tree kernel), equal at launch, at the end and in kernels.tree.files (--write dies otherwise): the engine actually cut, also on a dirty tree",
   "node": "v26.8.2",
   "v8": "14.6.202.34-node.28",
   "cpu": "Apple M4 Pro",
   "host": "MacBook-Pro.local",
   "loadavgBefore": [
-   1.8,
-   2.79,
-   3.84
+   1.21,
+   1.77,
+   3.41
   ],
   "loadavgAfterTimed": null,
   "loadavgAfterTimedNote": "null: untimed run, no timed phase (the imported timed run is throughputRun)",
   "loadavgAfter": [
-   5.82,
-   4.55,
-   3.71
+   6.62,
+   4.81,
+   4.38
   ],
   "busyNodeBefore": [],
   "busyNodeRule": "other node processes (not this process or its node launcher chain, e.g. the quiet-lock wrapper) >= 10% CPU at launch, as pid pcpu command; [] = none, null = ps failed",
-  "seconds": 1494,
-  "cutSeconds": 772,
+  "seconds": 1551,
+  "cutSeconds": 829,
   "secondsClock": "wall clock (Date.now), whole seconds: seconds = --write entry to the evidence write (every step; the origin of the \"(N s)\" log stamps); cutSeconds = step 1, the cut (the only timed phase under --timed)",
   "timing": "PENDING (untimed run; throughput decides no gate)",
   "pinnedSha256": {
@@ -2298,7 +2293,7 @@
    "files": [
     {
      "path": "Signal.js",
-     "sha256": "704723dc094789e3683e0d941d30e4d9e6ad23cec7dfdf49d62c880176e289ce"
+     "sha256": "226df6be7026f907ef029f7c8d314c081f603b429faf3e60ef494248d7cbd0ef"
     },
     {
      "path": "Watch.js",

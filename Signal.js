@@ -1283,7 +1283,7 @@ export function createRegistry(config) {
         // runs user code, and the list is re-read after every callback, so a callback
         // that disposes a later dep's source never leaves this walk on a freed link.
         let dLink;
-        while ((dLink = node.headDep) !== null) {
+        while (node.gen === g && (dLink = node.headDep) !== null) {
             const n = dLink.nextDep;
             node.headDep = n;
             if (n !== null) n.prevDep = null; else node.tailDep = null;
