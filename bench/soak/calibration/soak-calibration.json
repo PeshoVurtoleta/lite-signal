@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "task": "SPEC-B-S1cd TASK 11 (burst 8 B6): soak calibration -- DEFAULT_OPS, SCEN_MIN(_SMOKE), CHECK_FLOOR(_SMOKE), TAINT_SKIP_MAX",
- "tool": "node bench/soak/calibration/calibrate.mjs --write ../../../../../../../../var/folders/92/l2sc1xx55mx1mt70vfw3pyg40000gp/T/f2g.eKbj2Y/cal/bench/soak/calibration/soak-calibration.json --import-throughput <the earlier timed run>",
+ "tool": "node bench/soak/calibration/calibrate.mjs --write ../../../../../../../../var/folders/92/l2sc1xx55mx1mt70vfw3pyg40000gp/T/rel161.rykPT5/cal/bench/soak/calibration/soak-calibration.json --import-throughput <the earlier timed run>",
  "guard": "test/41-soak-config.test.mjs (B6 drift guard): config values == cut, every binding cell clears its constant, live smoke re-measure == kernels.<k>.smoke, live main.mjs probe fold == probe.fold",
  "cut": {
   "seed": 12648430,
@@ -374,34 +374,34 @@
   }
  },
  "provenance": {
-  "date": "2026-12-19T08:44:37.782Z",
-  "gitHead": "385d677566ada5ae545aa1dd271cc5e50e425602",
+  "date": "2026-12-19T10:32:57.935Z",
+  "gitHead": "6ef5d13a8a6971a0db505d0e9e32911b8e91df7b",
   "gitDirty": [
    " M Signal.js",
    " M bench/soak/parity.json"
   ],
-  "engineSha256": "28c9a62817edf30f3a247d04f9c3c46d6ae650565ceb49591133fc2e204d2113",
+  "engineSha256": "636fa1c9b9cf6cb31d60e07414e3d0e65c077b407b0b5c20f3db98f9db6cfc11",
   "engineNote": "sha256 of <root>/Signal.js (the tree kernel), equal at launch, at the end and in kernels.tree.files (--write dies otherwise): the engine actually cut, also on a dirty tree",
   "node": "v26.8.2",
   "v8": "14.6.202.34-node.28",
   "cpu": "Apple M4 Pro",
   "host": "MacBook-Pro.local",
   "loadavgBefore": [
-   12.73,
-   5.29,
-   3.81
+   3.29,
+   2.87,
+   2.54
   ],
   "loadavgAfterTimed": null,
   "loadavgAfterTimedNote": "null: untimed run, no timed phase (the imported timed run is throughputRun)",
   "loadavgAfter": [
-   6.34,
-   5.44,
-   5.3
+   7.29,
+   5.23,
+   4.78
   ],
   "busyNodeBefore": [],
   "busyNodeRule": "other node processes (not this process or its node launcher chain, e.g. the quiet-lock wrapper) >= 10% CPU at launch, as pid pcpu command; [] = none, null = ps failed",
-  "seconds": 1604,
-  "cutSeconds": 856,
+  "seconds": 1568,
+  "cutSeconds": 846,
   "secondsClock": "wall clock (Date.now), whole seconds: seconds = --write entry to the evidence write (every step; the origin of the \"(N s)\" log stamps); cutSeconds = step 1, the cut (the only timed phase under --timed)",
   "timing": "PENDING (untimed run; throughput decides no gate)",
   "pinnedSha256": {
@@ -2289,7 +2289,7 @@
    "files": [
     {
      "path": "Signal.js",
-     "sha256": "28c9a62817edf30f3a247d04f9c3c46d6ae650565ceb49591133fc2e204d2113"
+     "sha256": "636fa1c9b9cf6cb31d60e07414e3d0e65c077b407b0b5c20f3db98f9db6cfc11"
     },
     {
      "path": "Watch.js",

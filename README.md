@@ -1043,9 +1043,9 @@ the gate, so a lane that has gone blind fails loudly instead of passing.
 
 The file guards on **both** `--expose-gc` and `--max-semi-space-size=4`; without
 them it emits one loud named skip. `node:test`'s absolute leaf tally is
-node-version-sensitive. Measured on the unreleased 1.6.0-dev tree, not the 1.5.2 release, on node v26.8.2: plain `npm test` (2026-11-17, b205, one file per process, HEAD 217a22e plus the b205 engine / test / docs edits) =
-4169 tests / 4154 pass / 0 fail / 15 skip; `npm run test:gc` (2026-11-08, b181, not re-measured since) = 3588 tests / 3586 pass / 0 fail /
-2 skip (7 skip on CI: five more rows need gitignored local files or node v26.8.2). Thresholds are
+node-version-sensitive. Measured on 2026-12-19 on the 1.6.1 tree before its version bump (commit 6ef5d13, `Signal.js` 28c9a628), node v26.8.2, darwin arm64: plain `npm test` =
+5432 tests / 5416 pass / 0 fail / 16 skip; `npm run test:gc` = 5505 tests / 5502 pass / 0 fail /
+3 skip. CI skips more rows: some need gitignored local files or node v26.8.2. Thresholds are
 lite-perf-gate defaults, untouched -- a claimed-zero path that cannot meet them
 is a finding, not a config knob.
 

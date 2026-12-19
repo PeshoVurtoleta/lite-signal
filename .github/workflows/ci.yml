@@ -14,8 +14,8 @@ on:
   push:
     branches:
       - main
-      - 1.6.0-dev
       - 1.6.1-dev
+      - 1.6.2-dev
   pull_request:
   workflow_dispatch:
 

@@ -452,6 +452,12 @@ gV rewrite"; its spec is not keyed on known= / sig=, so a DIV-F29 entry leaves i
   (.handoff/aud-n/MAIN-STEPS.md) and the "fails closed" clause above: after the fast-forward a dispatch on main runs main's
   (release) tree, not 1.6.1-dev. The workflow-sync step is unchanged (a scheduled run fails when main's copy and the checked-out
   1.6.1-dev file differ). The schedule has not run yet; this amendment records no scheduled run.
+- Amendment 2026-12-19 (release 1.6.1, D-rel161-2): the amendment above stays as the record. The schedule-keyed checkouts now
+  set `ref: ${{ github.event_name == 'schedule' && '1.6.2-dev' || '' }}`; test/47 `NIGHTLY_BRANCH` is '1.6.2-dev' and
+  `NIGHTLY_CEIL` [1, 6, 2] (the literal retires again at `/release 1.6.2`). Push triggers: soak-nightly.yml
+  [1.6.1-dev, 1.6.2-dev]; ci.yml [main, 1.6.1-dev, 1.6.2-dev]; 1.6.0-dev is dropped. The maintainer creates 1.6.2-dev from the
+  release commit in the same push that moves main: until both have the new file, a scheduled run fails at the workflow-sync
+  step or at the checkout. The workflow-sync step is unchanged. The schedule has run on main since the 1.6.0 release.
 
 ### 14. Amendment 2026-10-25 (b109): DIV-F5 fixed, soak closure
 

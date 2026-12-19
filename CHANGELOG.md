@@ -4,7 +4,32 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.1] -- 2026-12-19
+
+A patch release: engine fixes, no new API. `Watch.js` and the signatures in `Signal.d.ts` are unchanged; of the published
+`files[]` only `Signal.js`, the JSDoc in `Signal.d.ts`, `README.md`, `llms.txt` and this file change. The fixes: an owner
+effect runs before its queued nested effects (LEDGER #93); writes made while a node is being disposed no longer re-run that
+node (#132); a clean write no longer throws an earlier flush's error (#133); an effect created while a node is being
+disposed keeps its subscriptions (#80 L-7); `dispose()` throws instead of hanging (#143). Some programs see effects run in
+a different order: the two "### Changed -- engine" entries on effect order list the cases.
+
+- **Cost (REPORTED, one run, 2026-12-19, node v26.8.2, Apple M4 Pro).** An effect that disposes and re-creates child
+  effects on every re-run is slower with the disposal fixes: +1.5 % to +5.6 % on four benchmark rows that do almost nothing
+  else, about 0.5 to 2.3 ns per child (40 interleaved rounds; `Signal.js` 28c9a628 against cb17aa7c, the build before those
+  fixes). Not measured: real applications, other machines, other node versions, and 1.6.1 against 1.6.0 directly.
+
+### Changed -- release: version banner, pins and the nightly branch
+
+- **The shipped engine.** The shipped 1.6.1 `Signal.js` is 28c9a628 (sha256/8) with only line 2 changed
+  (` * @zakkster/lite-signal v1.6.0` -> `v1.6.1`, same byte length 241481 B). New sha256/8 636fa1c9
+  (full 636fa1c9b9cf6cb31d60e07414e3d0e65c077b407b0b5c20f3db98f9db6cfc11). The line is a comment outside every function
+  body. The figures in the entries below were taken on the builds they name, not on 636fa1c9.
+- **Re-pinned to 636fa1c9.** `bench/soak/parity.json`, `bench/soak/calibration/soak-calibration.json` (untimed
+  `--import-throughput` recut: deterministic counts unchanged, throughput carried over), `test/45` `ROWS_BASE8` + 22 kernel
+  shas, `test/89` frozen-tree + thunkgen sha, `test/100` A0 kernel comment.
+- **Nightly branch (maintainer ruling 2026-12-19).** The three schedule-keyed checkouts of `soak-nightly.yml` now use
+  `ref: ${{ github.event_name == 'schedule' && '1.6.2-dev' || '' }}`; `test/47` `NIGHTLY_BRANCH` '1.6.2-dev', `NIGHTLY_CEIL`
+  [1, 6, 2]. Push triggers: soak-nightly.yml [1.6.1-dev, 1.6.2-dev]; ci.yml [main, 1.6.1-dev, 1.6.2-dev].
 
 ### Fixed -- engine: `dispose()` throws instead of hanging (F-LATE-2, LEDGER #143)
 
@@ -64,8 +89,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - **Stack limit (LEDGER #154; 1.6.0 has the same line).** A computed whose cleanup throws near the stack limit can
   report `Circular dependency` from then on.
 - **Where.** `README.md` (Effect, dispose, reset / destroy, error bullets), `llms.txt` (dispose, reset(), throwing
-  cleanup), `Signal.d.ts` (`dispose`, `reset`), `LEDGER.md` (#151-#157 new; #56, #64, #80, #132, #133, #143, #144
-  amended).
+  cleanup), `Signal.d.ts` (`dispose`, `reset`), `LEDGER.md` (#151-#157 new; #56, #64, #78, #80, #132, #133, #143,
+  #144 amended).
 
 ### Fixed -- engine: writes made during a top-level disposal no longer re-run the node it disposes (F-LATE-1, LEDGER #132 / #143)
 
@@ -112,7 +137,9 @@ This project follows [Semantic Versioning](https://semver.org/).
   ends, not at the write. Row TM (`test/144`): `E2,cleanup-after-write,dispose-returned` ->
   `cleanup-after-write,E2,dispose-returned`. Row Q3-O1: `cl,O1,cl-end,returned` -> `cl,cl-end,O1,returned`. The revert
   rule of `batch()` applies: row Q3-O2, `O1,O0,returned` -> `returned`.
-- **Owner re-run order.** The children are disposed and the closing flush runs before the owner's body runs again.
+- **Owner re-run order.** On a re-run outside `batch()` and outside a running flush (for example a scheduler thunk the
+  caller runs) the children are disposed and the closing flush runs before the owner's body runs again. A re-run caused
+  by a plain `set()` is inside a flush: the effects those cleanups reach run after the body, as before.
   Probe CHILD-CL (REPORTED, `.handoff/docs-flate/probes/`, not gated): `cl,E1,cl-end,body` -> `cl,cl-end,E1,body`.
   The owner's own `onCleanup` is unchanged (probe OWN-CL, both builds: `cl,E1,cl-end,body`). `test/125` nest/write rows:
   `E2:1` moved from before `X:disposed` to after `Y:created`.

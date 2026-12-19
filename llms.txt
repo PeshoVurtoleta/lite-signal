@@ -60,7 +60,12 @@ Known residual for the zero-GC claim (LEDGER #34, open): on pointer-compressed V
 
 ## Version notes
 
-- **1.6.0** (current): createScope, `reset()`, `snapshot()` / `restore()`, `destroy()` as a true
+- **1.6.1** (current): engine fixes, no new API. An owner effect runs before its queued nested
+  effects; a top-level disposal runs as a batch, so writes made by its cleanups or listeners no
+  longer re-run the node it disposes; an effect created during a disposal keeps its subscriptions;
+  a clean write no longer throws an earlier flush's error; `dispose()` throws `CycleError` instead
+  of hanging. Engine sha256/8 636fa1c9 (28c9a628 + version banner). See CHANGELOG `[1.6.1]`.
+- **1.6.0**: createScope, `reset()`, `snapshot()` / `restore()`, `destroy()` as a true
   shutdown, and engine fixes (error semantics, broadcast fan-out, stack-overflow recovery,
   stale effect-queue entries). Engine sha256/8 29ce87f7 (a7202c9b + version banner). See
   CHANGELOG `[1.6.0]` for detail.
@@ -81,9 +86,9 @@ Known residual for the zero-GC claim (LEDGER #34, open): on pointer-compressed V
   --test test/32-perf-gate.test.mjs`) runs it for real and is appended to
   `test:all`; the file guards on `--expose-gc` AND `--max-semi-space-size=4`,
   emitting ONE loud named skip otherwise, so plain `npm test` stays green. `node:test`'s absolute leaf tally is
-  node-version-sensitive. Measured on the unreleased 1.6.0-dev tree, not the 1.5.2 release, on node v26.8.2: `npm test` (2026-11-17, b205, one file per process, HEAD 217a22e plus the b205 engine / test / docs edits) =
-  4169 tests / 4154 pass / 0 fail / 15 skip; `test:gc` (2026-11-08, b181, not re-measured since) = 3588 tests / 3586 pass / 0 fail /
-  2 skip (7 skip on CI: five more rows need gitignored local files or node v26.8.2). Thresholds are
+  node-version-sensitive. Measured on 2026-12-19 on the 1.6.1 tree before its version bump (commit 6ef5d13, `Signal.js` 28c9a628), node v26.8.2, darwin arm64: `npm test` =
+  5432 tests / 5416 pass / 0 fail / 16 skip; `test:gc` = 5505 tests / 5502 pass / 0 fail /
+  3 skip. CI skips more rows: some need gitignored local files or node v26.8.2. Thresholds are
   lite-perf-gate defaults, untouched. devDeps: perf-gate ^1.4.2, devtools ^1.3.1,
   gc-profiler ^1.16.0. See CHANGELOG `[1.5.2]`.
 - **1.5.1**: docs + verification patch -- engine byte-identical to 1.5.0
