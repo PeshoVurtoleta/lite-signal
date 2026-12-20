@@ -348,11 +348,17 @@ export type GraphMutationOpcode = 1 | 2 | 3 | 4 | 5;
  * surfaces to the caller, the write that triggered the run is absorbed, and the node
  * recovers on the next write to a source it still links (1.6.0).
  *
+ * Opcode 1 fires as the last step of a node's creation (an effect's: before its first run); `stats()` and
+ * `describe()` already count / show the node (1.6.2). A listener that disposes the node makes the constructor
+ * return a dead handle, and an effect's body never runs. A listener that throws on opcode 1 leaves the node
+ * alive (an effect that never ran); `reset()` removes it. A listener that disposes the effect about to run on
+ * opcode 5 skips its body: `set()` returns and other effects run (1.6.2).
+ *
  * A listener that throws on opcode 4 (link remove) leaves no half-freed link (1.6.0): the edge is
  * already gone and pooled. The source's 1->0 `observeObservers` `onDisconnect` is still delivered
- * before the error surfaces; a throwing `onDisconnect` replaces the listener's error. In a dispose walk (a handle's
- * dispose or `dispose(handle)`) the throw aborts the walk: edges not yet reached stay linked, the node stays
- * counted in `stats().effects`, and the handle's own dispose is latched, so finish with `dispose(handle)`.
+ * before the error surfaces; a throwing `onDisconnect` replaces the listener's error. A throwing op 2 or op 4
+ * listener no longer cuts a disposal (1.6.2): all edges are unlinked, the node is gone and the errors are
+ * collected (README 'dispose').
  */
 export type GraphMutationListener = (opcode: GraphMutationOpcode, intA: number, intB: number) => void;
 
@@ -438,13 +444,12 @@ export interface Registry {
      * owner's re-run and disposal (the keyed-list reconciler property). Reads in `fn`'s own body are
      * untracked and the scope never re-runs; put reactive reads in inner effect / computed bodies.
      * If `fn` throws, everything it created is disposed and the error is rethrown unchanged, unless a
-     * cleanup throws during that disposal: then the cleanup's error propagates and the scope's owner
-     * stays live (`d()` / dispose(d) are then no-ops; a getOwner() handle taken inside `fn` still
-     * disposes it).
+     * cleanup throws during that disposal: then the cleanup's error propagates instead, but the scope
+     * is gone and its other cleanups ran (1.6.2; before, the scope's owner stayed live).
      * If `fn` makes the disposer non-extensible (Object.freeze / seal / preventExtensions), or stamping
      * it otherwise throws, createScope disposes the scope (its cleanups run) and rethrows that same
      * error; `fn`'s value is not returned. Same exception: a cleanup that throws during that disposal
-     * propagates instead and the owner stays live.
+     * propagates instead; the scope is gone (1.6.2).
      * The scope is backed by one effect node: it counts as one effect in stats(), snapshot() records
      * it as kind "effect" with no deps, and restore() needs a fnsById body for it like any effect.
      * `dispose` is idempotent, gen-guarded (a stale call never touches a recycled slot) and, once
@@ -516,6 +521,11 @@ export interface Registry {
      * with no valid owner (`undefined`, forged, signal or disposed handle) pushes
      * nothing and does not block release.
      *
+     * If `ownerHandle` is being disposed (from a cleanup, an onDisconnect callback or an op 4 listener),
+     * an effect or computed created in `fn` is disposed with it (1.6.2; before, it outlived the owner,
+     * unless it was created while a child was being disposed).
+     * getOwner() directly inside a cleanup is undefined: take the owner in the body.
+     *
      * Returns whatever `fn` returns.
      */
     runWithOwner<T>(ownerHandle: Owner, fn: () => T): T;
@@ -534,20 +544,23 @@ export interface Registry {
      * effects they reach run once after the disposed nodes are gone; a disposed node's body is not run
      * again by those writes.
      * An error thrown by that closing flush replaces one in flight, as in batch(). The owner's own
-     * onCleanup on a re-run is not covered. KNOWN: a cleanup or listener that runs a scheduler thunk
-     * handed out before the disposal, or reads a disposing computed, while that node is stale still runs
-     * the body. Details and limits: README 'Effect' / llms.txt.
+     * onCleanup on a re-run is not covered. Details and limits: README 'dispose'.
      *
-     * An effect handle or a createScope disposer works only once. If it throws (a cleanup threw, or the
-     * bound below was hit) the node stays live: call `dispose(handle)`. That does not reach an owned child
-     * whose own disposal threw: it stays live, off its owner's list, until you dispose it by its own handle
-     * or call reset(). A watch() / when() whose stop threw stays live until reset() or destroy() (KNOWN,
-     * LEDGER #155).
+     * A disposal runs to its end whatever its cleanups and listeners throw (1.6.2): no node of the tree
+     * stays alive, and a handle works once (a second call is a no-op). A node is dead from the moment its
+     * disposal starts: in its cleanups, its handle and peek() give undefined and set() does nothing, and its
+     * body cannot run again. An effect or computed created with runWithOwner(owner, ...) while `owner` is
+     * being disposed is disposed with it. A watch() / when() whose stop threw has disposed its effect.
+     * EXCEPTION: a stack overflow inside the walk itself stops it; the next top-level dispose() in this
+     * registry, dispose() of the same handle, or reset() finishes it (until then snapshot() refuses).
+     * An overflow before the walk starts disposes nothing: call dispose(handle) again.
      *
-     * @throws Error with a message that starts with `CycleError: dispose did not settle` (1.6.1, LEDGER
-     *   #143) when a cleanup or listener keeps adding dependencies or children to the node being disposed,
-     *   past 100000 steps plus the pool length in one walk. 1.6.0 never returned. The node stays live;
-     *   dispose it again once the callback has stopped. Limits: README 'dispose'.
+     * @throws The error itself when exactly one cleanup or listener threw; one `AggregateError` with
+     *   message `dispose: cleanups or listeners threw` and `errors` in throw order when several did (1.6.2).
+     * @throws Error with a message that starts with `CycleError: dispose did not settle` (1.6.2) when a
+     *   cleanup or listener keeps creating nodes that are disposed in the same disposal, after about
+     *   500000 new nodes (all disposals in one batch() or one flush count together). Nothing of the
+     *   disposed tree stays live. Limits: README 'dispose'.
      */
     dispose(api: Disposable): void;
     /**
@@ -581,16 +594,22 @@ export interface Registry {
      *  observed node drops every registration. Every callback still runs when some throw: one error
      *  is rethrown as-is, two or more become an `AggregateError` (`errors` in registration order,
      *  message `observeObservers: onConnect callbacks threw` / `observeObservers: onDisconnect callbacks threw`).
+     *  In a disposal (1.6.2) `onDisconnect` errors are single entries of the disposal's error list instead
+     *  (see {@link Registry.dispose}).
+     *  While `handle` is being disposed it returns a no-op unobserve (1.6.2); after the disposal it throws.
      *  @throws TypeError if `handle` is not a reactive handle. */
     observeObservers(handle: ReactiveHandle, hooks?: ObserveObserversHooks): Unobserve;
-    /** Walk the observers (subscribers) of `handle`, newest-first. No-op on a non-handle. */
+    /** Walk the observers (subscribers) of `handle`, oldest subscription first, as the list was when the call started
+     *  (1.6.2): a node disposed since is skipped, one linked since is not visited. No-op on a non-handle. */
     forEachObserver(handle: ReactiveHandle, fn: (descriptor: NodeDescriptor) => void): void;
-    /** Walk the sources (dependencies) of `handle`. No-op on a non-handle. */
+    /** Walk the sources (dependencies) of `handle`, as the list was when the call started (1.6.2).
+     *  No-op on a non-handle. */
     forEachSource(handle: ReactiveHandle, fn: (descriptor: NodeDescriptor) => void): void;
     /** Walk the owned children of `handle` -- nodes whose lifetime is bound to this
      *  one by the 1.2 owner tree (1.2.1+). Top-level handles and signals have no
      *  owned children; effects/computeds may own nested observers created inside
-     *  their bodies. No-op on a non-handle or stale handle. */
+     *  their bodies. Walks the list as it was when the call started (1.6.2); an owner being
+     *  disposed lists nothing. No-op on a non-handle or stale handle. */
     forEachOwned(handle: ReactiveHandle, fn: (descriptor: NodeDescriptor) => void): void;
     /** Descriptor of `handle`'s owner, or `undefined` for top-level handles, stale
      *  handles, or non-handles (1.2.1+). The owner is the effect or computed inside
@@ -615,14 +634,15 @@ export interface Registry {
     onGraphMutation(fn: GraphMutationListener | null): GraphMutationUnsubscribe;
     /** Register `fn` to run when the enclosing effect/computed re-runs or is disposed. A no-op
      *  outside an owner, and once the current owner is disposed (1.6.0): `fn` is dropped, never
-     *  runs, and nothing throws. If `fn` throws when its node is about to re-run (1.6.0): an effect skips its
+     *  runs, and nothing throws. A non-function `fn` (`undefined` and `null` included) throws a TypeError
+     *  `[lite-signal] onCleanup: fn must be a function` at the call, also with no owner (1.6.2). If `fn` throws when its node is about to re-run (1.6.0): an effect skips its
      *  body and the error is rethrown from the `set()` / flush; a computed caches the error and its reads throw it
      *  until its next dependency change (a stack-overflow RangeError excepted: it resets and the next read re-runs, L-1). If `fn` also wrote a dependency of its own computed (S1), the first read
      *  that reaches the error throws it once and counts as a stale read of its reader (a running tracked effect
      *  or computed that read it runs again; a non-catching computed reader's caller sees the fresh value; the
      *  error reaches only that body) and the next read re-runs the body. `peek()` / box `peek()` is not a reader
      *  (as `untrack`): it delivers and consumes the error and marks nothing. A throw on the dispose path
-     *  rethrows and leaves the node live. On a disposal outside batch() and outside a flush, the writes `fn`
+     *  rethrows after the disposal has finished (1.6.2: the node is gone; every cleanup of it ran). On a disposal outside batch() and outside a flush, the writes `fn`
      *  makes queue until the node is gone (1.6.1; see {@link Registry.dispose}). */
     onCleanup(fn: () => void): void;
     stats(): RegistryStats;
@@ -646,10 +666,11 @@ export interface Registry {
      * Dispose every live node and keep the registry (1.6.0): pools and capacities stay. Runs
      * inside `batch()`, in rounds of three phases -- effects, then computeds, then signals --
      * each walking the pool from the highest slot down and disposing every live root (owner
-     * null); in a fresh registry that is newest first, consumers before producers. Each cleanup
-     * runs at most once; a throwing cleanup skips the same node's later onCleanup callbacks (as
-     * dispose()). onGraphMutation fires op 2 on every disposal attempt (so it can repeat for a
-     * node whose cleanup, a descendant's, or a listener threw) and op 4 per dependency link;
+     * null); in a fresh registry that is newest first, consumers before producers. Every disposal
+     * finishes (1.6.2; a stack overflow in the walk excepted, see dispose()): op 2 fires once per node
+     * and all cleanups of a node run, also after one threw (past the limit of 500000 new nodes, new
+     * nodes can go without both). onGraphMutation fires op 4 per
+     * dependency link;
      * onDisconnect fires on a source's last-subscriber loss.
      *
      * stats(): signals / computeds / effects / activeNodes / activeLinks fall to 0;
@@ -662,9 +683,8 @@ export interface Registry {
      * @throws AggregateError `[lite-signal] reset: cleanups kept creating nodes (...)` or
      *   `[lite-signal] reset: no progress (...)` past `maxFlushPasses` counted rounds (only
      *   rounds that create nodes or make no progress count); survivors stay live and every
-     *   collected error is carried, an error of batch()'s closing flush last. KNOWN (LEDGER #156): a
-     *   child that a node's own onCleanup created with runWithOwner on that same node during its
-     *   disposal makes every reset() throw "no progress" until the child is disposed by its handle.
+     *   collected error is carried, an error of batch()'s closing flush last. A cleanup that keeps
+     *   adding children ends with the `CycleError` of dispose() instead, with nothing live (1.6.2).
      * @throws Error `[lite-signal] reset: graph not settled (<reason>)`, before any state is
      *   touched, while a flush, dispose or reset, batch, computed / effect body or
      *   onGraphMutation listener is in flight.
@@ -682,7 +702,7 @@ export interface Registry {
      * `(flush/batch/track in progress)`: mid-flush or mid-batch, where a captured
      * cut would be torn, or from inside any running body (effect / computed /
      * watcher), including under `untrack`, `createRoot` and `runWithOwner`.
-     * OPEN exception: a body that disposed its own node (LEDGER #53).
+     * A body that disposed its own node refuses too (1.6.2, LEDGER #53).
      * `(dispose in progress)`: inside an `onCleanup` during a dispose or its owner
      * cascade (a handle's dispose, `dispose()`, or `effect()`'s first-run-throw
      * dispose) or during `reset()`, also when that dispose runs inside a batch or a
@@ -725,7 +745,7 @@ export interface Registry {
      * (`onCleanup`) and a custom `equals` / scheduler are NOT captured, so an effect that
      * registered a cleanup before `snapshot()` has none until its next run (the ORDER of
      * pre-snapshot cleanups is therefore not reproduced); restore copies live state, so it
-     * reproduces live as it is now: LEDGER #38 (F6), #41 and #42 are fixed in 1.6.0-dev
+     * reproduces live as it is now: LEDGER #38 (F6), #41 and #42 are fixed in 1.6.0
      * (FIX-T), so a restored dependency pre-walk no longer rethrows a cached error either,
      * leaving an error state is a change in it too, and a restored dep cycle throws CycleError.
      * A duplicate or dangling id, or an unknown owner id, FAILS CLOSED.
@@ -875,6 +895,7 @@ export function nodeId(handle: ReactiveHandle): number | undefined;
 export function describe(handle: ReactiveHandle): NodeDescriptor | undefined;
 /** Top-level binding of {@link Registry.onGraphMutation} (1.2.1+). */
 export function onGraphMutation(fn: GraphMutationListener | null): GraphMutationUnsubscribe;
+/** Top-level binding of {@link Registry.onCleanup}. */
 export function onCleanup(fn: () => void): void;
 export function stats(): RegistryStats;
 /** Top-level binding of {@link Registry.destroy} (1.6.0: true shutdown; throws while in flight). */

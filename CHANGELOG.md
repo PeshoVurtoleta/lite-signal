@@ -6,14 +6,179 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Disposal is redesigned for 1.6.2 (`Signal.js` 4f6a61f2): a node is dead from the moment its disposal starts, every disposal
-finishes and throws its errors at the end, and a disposal that never settles stops at a limit. The full entry, README,
-`llms.txt` and the `Signal.d.ts` comments follow in a separate docs change; until then their text describes 1.6.1.
+1.6.2 redesigns how a node is disposed and adds nine small fixes. No export, type or signature changes. A disposal now
+always finishes, a node is dead from the moment its disposal starts, and a disposal that never settles stops with an
+error instead of hanging. Some changes can break working code: read "Check in your own code" first.
 
-Nine smaller fixes land with it (`Signal.js` 9e0e6d9b), about user callbacks that dispose a node the engine is still using, a
-computed stuck after a stack overflow, and missing argument checks: `onCleanup(x)` now throws a TypeError at the call when `x`
-is not a function. In a disposal, the errors of several `onDisconnect` listeners on one source are now single entries of its
-error list, no longer a nested AggregateError. Details follow in the docs change.
+The engine is `Signal.js` 9e0e6d9b (the redesign alone is 4f6a61f2, commit b093e92; the nine fixes are commit 0d3222f).
+Both are measured against the released 1.6.1 (`Signal.js` 636fa1c9).
+
+### Check in your own code
+
+- **`onCleanup(x)` throws a `TypeError` when `x` is not a function** (nine small fixes, LEDGER #50). The message is
+  `[lite-signal] onCleanup: fn must be a function`, thrown at the call, for every non-function, `undefined` and `null`
+  included, also with no owner. Before, it was accepted and failed at the next re-run, or was ignored silently. Code like
+  `onCleanup(maybeFn)` must check first.
+- **A node is dead in its own cleanup (LEDGER #157, #132).** From the moment its disposal starts, in its own cleanup, in
+  its children's cleanups and in the listeners that fire in that disposal, its handle and `peek()` give `undefined`,
+  `set()` does nothing, `nodeId()` is `undefined` and `hasObservers()` is `false` (1.6.1: they still gave the values).
+  Copy a value the cleanup needs into a variable in the body. During a disposal, reading a computed in its own cleanup
+  gives `undefined` and no longer runs its body again; a scheduler thunk handed out earlier cannot run it either (1.6.1:
+  one extra run each). Another computed that depends on the one being disposed, read in that cleanup, keeps its last
+  value until another of its sources changes; if it re-runs in that cleanup, it reads `undefined` from the disposed one.
+- **A disposal throws all its errors, once, at the end, and a node whose cleanup threw is gone (LEDGER #56 is
+  replaced).** `dispose()`, a handle, a scope's disposer, `reset()` and an owner's re-run disposing its children run to
+  their end whatever cleanups and listeners throw (one exception: a stack overflow in the disposal itself, below). One
+  error is thrown as it is; several come as ONE `AggregateError`, message `dispose: cleanups or listeners threw`
+  (`reset: cleanups threw` for `reset()`), with `errors` in throw order. The handle works once and has nothing left to
+  finish; a second call is a no-op. Code that disposed a node again after a throw does not need to. When an owner's
+  re-run disposes a child whose cleanup throws, the child is gone (1.6.1: it stayed live) and the owner's body is
+  skipped; the next dependency change re-runs the owner.
+- **In a disposal, all `onCleanup` functions of a node run, also after one threw.** An effect's or computed's re-run
+  still skips the node's later own cleanups after one threw, as before.
+- **A new limit.** A disposal that never settles (a cleanup or listener that keeps creating nodes which are disposed in
+  it) stops after about 500000 new nodes (exactly 500000 plus the length of the node pool when the operation starts)
+  with an `Error` whose message is `CycleError: dispose did not settle (a cleanup or listener keeps adding children to
+  the node)`. The message has no "dependencies or" any more. Nothing of the disposed tree stays live (1.6.1: the node
+  stayed live). From that point on, nodes created during the operation are freed without running their cleanups; nodes
+  that existed before keep theirs; another 500000 new nodes later the new ones also go without op 2, op 4 and
+  `onDisconnect`. The count is per operation, and all disposals inside one `batch()` or one flush count together (two
+  that each create and dispose 300000 effects throw there, and are fine one after the other outside): 400000 effects
+  created and disposed in one cleanup are fine, 600000 throw; existing size does not count, and a disposal that created
+  at most 1000 nodes itself is exempt. The 100000-step bound per walk of 1.6.1 is gone.
+- **Effect order.** In rare cases effects run in another order than before, when a cleanup of a disposed child writes a
+  signal: an effect no longer runs early through a leftover queue entry.
+
+### Changed -- engine
+
+- **Disposal walk (LEDGER #157, #143).** The walk is a loop: a chain of 19000 nested owners was disposed without error
+  at the default stack (node v26.8.2, darwin arm64, untimed; a measurement, not a law). The chain limits of 1.6.1 (2966,
+  4792, 7791) are history. `gen` of a node moves twice per disposal (start and end), so a stale handle could fit a
+  reused slot again after k * 2^31 disposals of that slot, not 2^32.
+- **Late children (LEDGER #156).** An effect or computed created with `runWithOwner(owner, ...)` while `owner` is being
+  disposed (from a cleanup, an `onDisconnect` or an op-4 listener) is disposed with it (1.6.1: it outlived the owner and
+  made every `reset()` throw "no progress", unless it was created while a child was being disposed). `getOwner()`
+  directly inside a cleanup is still `undefined`: take the owner in the body. An effect a cleanup creates plainly or in
+  a `createScope` is a root, as before: `reset()` removes it. An `onCleanup` added to a dying node after its own
+  cleanups started is dropped silently, as before.
+- **Stack overflow inside the walk.** The exception to "a disposal finishes": the walk stops and the node waits. The
+  next top-level `dispose()` in that registry, `dispose()` of the same handle, or `reset()` finishes it; until then
+  `snapshot()` refuses. An overflow before the walk starts throws the `RangeError` and disposes nothing: call
+  `dispose(handle)`, calling an effect handle itself a second time can do nothing. An `AggregateError` that contains a
+  stack overflow has it as `cause` (the one `reset()` throws does not). A user cleanup whose own call overflows counts
+  as having run.
+- **Two exceptions to "one flat list" of errors.** A cleanup that itself calls `dispose()` on another node whose
+  cleanups throw several errors adds that `AggregateError` as one entry. When a cleanup's write makes an effect throw in
+  the flush that ends the disposal, only the flush error comes out and the cleanup errors are lost (LEDGER #64, open).
+  One more, unchanged (LEDGER #46): on one edge the `onDisconnect` error replaces the op-4 listener's error; the node
+  is gone all the same.
+- **`createScope`.** A cleanup that throws while the scope is disposed (after `fn` threw, after a frozen disposer, after
+  a `dispose()` inside `fn`) still replaces `fn`'s own error or value, but the scope is gone and its other cleanups ran
+  (1.6.1: the owner stayed live).
+- **`reset()`.** Every disposal finishes, so op 2 fires once per node, never twice (1.6.1: could repeat; past the limit
+  above new nodes can go without it) and all cleanups of a node run. A cleanup that keeps creating new roots still ends
+  with the `AggregateError` "cleanups kept creating nodes" and the survivors live. One that keeps adding children ends
+  with the CycleError above, nothing live. A `reset()` inside a cleanup of `dispose()` throws "graph not settled
+  (dispose or reset in progress)" as before. Inside a child's cleanup during a re-run started by a top-level read,
+  `reset()` works: it disposes everything still live, the re-running node included, but nodes already being disposed
+  finish after it returned (their remaining cleanups run then, and `stats()` still counts them at that moment).
+- **Introspection while disposing.** `observeObservers(x)` while `x` is being disposed returns a no-op `off()`; after the
+  disposal it throws as before. `forEachOwned()` of an owner being disposed lists nothing. `snapshot()` reasons are
+  unchanged.
+- **Listeners that throw.** An op-2 or op-4 listener that throws in a disposal no longer cuts it: all edges are
+  unlinked, the node is gone, the errors are collected.
+- **Removed text.** `CycleError: owned cleanups kept throwing before the body ran` and its capped retry no longer exist:
+  all owned children of a never-run node are disposed in one go. A cleanup attached with `runWithOwner` before the
+  node's first run behaves as before otherwise (own cleanups after the throwing one are dropped, the body runs once,
+  `cleanups threw before the body could run`).
+- **`forEachObserver`, `forEachSource`, `forEachOwned` (LEDGER #80 L-37 / L-38).** They walk the list as it was when the
+  call started: a node disposed since is skipped, one linked since is not visited, a value is read at the visit. One
+  array per call (1.6.1: a callback that subscribed made the walk endless).
+- **`onGraphMutation` op 1 (LEDGER #80 L-24).** It is the last step of a node's creation (an effect: before its first
+  run); `stats()` and `describe()` already count / show the node. A listener that disposes it gets a dead handle, and an
+  effect's body never runs. "Observe only" stays the rule. A listener that throws on op 1 leaves the node alive (an
+  effect that never ran), as before; `reset()` removes it and `stats()` is right (1.6.1: the effects gauge went to -1).
+- **Op 5 (LEDGER #49).** A listener that disposes the effect about to run: its body is skipped, `set()` returns, other
+  effects run (1.6.1: `TypeError` out of `set()`).
+- **Wrong receiver (LEDGER #94).** `computedBox.get.call(signalBox)` and `peek` throw `TypeError` `[lite-signal] get /
+  peek: receiver is not a computed` and write nothing. Not for every wrong receiver: `computedBox.get.call(effect)` with
+  nothing pending returns `undefined`. `signalBox.set.call(computedBox)` still overwrites the computed (left as it is: a
+  check costs 21 bytes in `boxSet`).
+- **`snapshot()` (LEDGER #53).** It refuses with `(flush/batch/track in progress)` inside a body that disposed its own
+  node.
+- **`onDisconnect` errors in a disposal.** The errors of several `onDisconnect` listeners on one source are single
+  entries of the flat list: `[c, d1, d2]` (1.6.1: only `c`, the disposal stopped there); two of them alone also come as
+  `dispose: cleanups or listeners threw`. A plain disconnect (a re-run drops a source) is unchanged: one error as it is,
+  several as `AggregateError` `observeObservers: onDisconnect callbacks threw`.
+
+### Fixed -- engine
+
+- **A disposal that never settled hung or leaked (LEDGER #143, #56).** In 1.6.1 a cleanup that kept adding children, a
+  `reset()` over such a node, an owner that never ran, or a child cleanup that wrote its owner's source could run
+  without end or run out of memory; they end with the CycleError now (the "grow" cases of 1.6.1's KNOWN list as well).
+- **Late children outlived their owner (LEDGER #156).** See "Late children" above.
+- **`watch()` / `when()` (LEDGER #155).** A `stop()` that threw once has disposed its effect (1.6.1: stayed live).
+- **Op-2 listener and slot reuse (LEDGER #80 L-6).** An effect created in an op-2 listener of the disposed node is alive
+  (1.6.1: it was dead).
+- **`equals` that disposes its own signal (LEDGER #80 L-21 / L-22).** The write is dropped; the node that took the slot
+  keeps its value.
+- **A computed stuck on "Circular dependency" (LEDGER #154).** A stack overflow while a computed records a cleanup's
+  error no longer leaves it stuck: the read throws the `RangeError` and after the next write it computes again. The
+  cleanup's own error is lost in that case.
+- **A never-run computed whose first run collected cleanup errors AND a stack overflow.** The `AggregateError` has the
+  overflow as `cause`, is thrown once, and the next read runs the body again. Ordinary errors stay cached.
+
+### Known limits
+
+- **K-1.** A program that creates a NEW REGISTRY inside every cleanup and disposes two branches in it has no end (1.6.1
+  ended it with a stack overflow). Memory stays flat.
+- **K-2.** When such a recursion also runs through a flush, a stack overflow can cut the user's cleanup before its own
+  `dispose()` call; then `maxFlushPasses` bounds it, not the limit above.
+- **K-3.** With several registries the disposal ends after up to some million cleanups, not about 500000.
+- **Errors lost (LEDGER #64, open).** See the second exception above.
+
+### Speed
+
+REPORTED, one strict run of 32 interleaved rounds, 2026-12-20, Apple M4 Pro, node v26.8.2 (host quiet, load1 0.99), 9e0e6d9b
+against the released 1.6.1 636fa1c9. A measurement on one machine, not a guarantee. Ratio = new / 1.6.1, below 1 is faster;
+in brackets the 95 % interval over the 11 rows of one comparison.
+
+| What | Ratio | Meaning |
+|---|---|---|
+| `dispose()` of a deep effect tree (41 nested effects) | 0.842 [0.823, 0.868] | 16 % faster |
+| nested owner re-runs (4 x 3 x 3) | 0.951 [0.944, 0.959] | 5 % faster |
+| flat owner re-runs (16 x 3, 1 x 200, 16 x 4 with `onCleanup`) | 0.992 / 1.011 / 1.004 | no change; a slowdown of 3 % or more is excluded |
+| signal write, changed / equal value | 1.021 / 1.029 | 2 to 3 % slower, under 0.2 ns per write |
+| `signalBox` write, changed / equal value | 1.019 / 1.025 | 2 to 3 % slower, under 0.2 ns per write |
+| signal -> computed -> effect | 1.021 [1.012, 1.034] | 2 % slower, under 1 ns per write |
+| creating and disposing an effect | 1.114 [1.099, 1.136] | **11 % slower, about 4.4 ns per effect**: the only median above 3 % |
+
+- **Where the creation cost comes from.** The redesign alone is +9.2 % (3.5 ns), the nine small fixes +2.5 % (1.1 ns).
+  The run times creation and disposal together, so it does not say which half got slower.
+- **Against the build before the 1.6.1 dispose fixes (cb17aa7c).** Creating and disposing an effect +19.4 % (7.0 ns);
+  nested owner re-runs +0.6 % (no change); 16 x 3 owner re-runs +3.7 %; 16 x 4 with `onCleanup` +4.8 %.
+- **Not isolated.** Creation apart from disposal; the cost of each fix; why writes that change a value got 2 % slower
+  (the text of `read.set` is the same in the redesign build).
+- **Not measured.** Real applications (these rows do little besides the operation named), computed creation, reads,
+  batches, memory, other CPUs, Linux, other Node versions, browsers.
+- **Sizes (REPORTED, untimed, v26.8.2).** `flushEffects` 440 -> 448 B (cap 460); `read.set` 267 -> 304 B,
+  `rerunCleanupComputed` 207 -> 215 B, `onCleanup` 91 -> 92 B (limit 100).
+
+### Tests and pins
+
+- **New and rewritten.** `test/148` (129 tests: rules, errors, injected throws at 8 sites, stack overflow sweeps),
+  `test/149` (112 tests), `test/147` rewritten for the new limit (171 tests). 59 of the 133 prepared rows of the redesign
+  fail on 636fa1c9; 88 of the 112 rows of `test/149` fail on 4f6a61f2, and each fix taken out alone fails only its own
+  rows. Of 129 mutants of the teardown code `test/147` and `test/148` kill 120; older tests kill 4 of the other 9 and 5
+  are equivalent. Of 52 mutants of the small fixes 46 are killed; the other 6 change nothing visible. In `test/125` 34
+  recorded rows move from KNOWN to FIXED.
+- **Soak.** The REGISTRY lane now wants exactly one op 2 per node and no id twice, with a control that breaks the rule.
+  `npm run soak:teeth:long` on private copies of 0d3222f: 21 of 21 controls OK, 0 MISS. Soak smoke: breaches only in the
+  ERROR and BOX lanes (the open DIV-F22), as on 1.6.1.
+- **Pins moved** to the new engine: the text anchors and sha pins of the touched tests, `parity.json` and
+  `soak-calibration.json` (untimed recut; no count, threshold or throughput differs).
+- **Gate on 0d3222f** (node v26.8.2): `npm test` 5654 tests, 0 fail, 16 skipped; `npm run test:gc` 5727 tests, 0 fail, 3
+  skipped.
 
 ## [1.6.1] -- 2026-12-19
 
