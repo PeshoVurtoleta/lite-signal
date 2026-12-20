@@ -86,10 +86,16 @@ export function plant(site, k, fn, all = false) {
 }
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------------------------
-// the text of an error: the message without its last "(...)"; an AggregateError lists its errors, "+cause" when one is set
-export const em = (e) => e && e.errors
-    ? "AGG[" + (e.errors.length > 8 ? e.errors.length + "x" + em(e.errors[0]) : e.errors.map(em).join(",")) + "]" + (e.cause ? "+cause" : "")
-    : String(e && e.message || e).replace(/\(.*\)/, "").trim().slice(0, 60);
+// the text of an error: the message without its last "(...)"; an AggregateError lists its errors, "+cause" when one is set. A disposal that
+// recurses until the stack overflows can throw lists nested hundreds to thousands deep: below EM_DEPTH lists the text is "AGG[...]", or em
+// itself can overflow.
+export const EM_DEPTH = 100;
+export const em = (e, depth = 0) => {
+    if (!(e && e.errors)) return String(e && e.message || e).replace(/\(.*\)/, "").trim().slice(0, 60);
+    if (depth === EM_DEPTH) return "AGG[...]";
+    const list = e.errors.length > 8 ? e.errors.length + "x" + em(e.errors[0], depth + 1) : e.errors.map((x) => em(x, depth + 1)).join(",");
+    return "AGG[" + list + "]" + (e.cause ? "+cause" : "");
+};
 // "ok", "ok=<primitive result>" or "THROW <text>"
 export const tr = (f) => {
     try {

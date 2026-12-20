@@ -16,7 +16,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CYCLE, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
+import { CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
 const LOW_TEXT = lowered(TEXT), LOW = await load(LOW_TEXT);
 const CHECK_CHILD = "((tdBudget - x) | 0) < 0) { mute = c;", CHECK_TOP = "((tdBudget - x) | 0) < 0) mute = n;";
@@ -1409,6 +1409,21 @@ function same(name, K) {
         return true;
     } catch { return false; }
 }
+// the "around" rows throw errors nested as deep as the stack allows, and tr() turns them into text
+it("the text of an error: exact up to EM_DEPTH nested lists, cut below, no overflow", () => {
+    const nest = (n) => { let e = new Error("x (y)"); while (n-- > 0) e = new AggregateError([e]); return e; };
+    const text = (n, inner) => "AGG[".repeat(n) + inner + "]".repeat(n);
+    assert.equal(EM_DEPTH, 100);
+    assert.equal(em(nest(100)), text(100, "x"));
+    assert.equal(em(nest(101)), text(100, "AGG[...]"));
+    assert.equal(tr(() => { throw nest(50000); }), "THROW " + text(100, "AGG[...]"));
+    const wide = (n, first) => new AggregateError([first, ...Array(n - 1).fill(new Error("b"))], "", { cause: 1 });
+    assert.equal(em(wide(8, nest(1))), "AGG[AGG[x],b,b,b,b,b,b,b]+cause");
+    assert.equal(em(wide(9, nest(1))), "AGG[9xAGG[x]]+cause");
+    let e = wide(9, new Error("a"));
+    for (let i = 0; i < 50000; i++) e = wide(9, e);
+    assert.equal(em(e), "AGG[9x".repeat(100) + "AGG[...]" + "]+cause".repeat(100));
+});
 describe("the limit of a disposal that never settles (R-2, R-7)", () => {
     for (const [name, { want, program, M }] of ROWS)
         it(name, () => { assert.deepEqual(program(M), want); });

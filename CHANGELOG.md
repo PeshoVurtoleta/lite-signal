@@ -167,7 +167,7 @@ in brackets the 95 % interval over the 11 rows of one comparison.
 ### Tests and pins
 
 - **New and rewritten.** `test/148` (129 tests: rules, errors, injected throws at 8 sites, stack overflow sweeps),
-  `test/149` (112 tests), `test/147` rewritten for the new limit (171 tests). 59 of the 133 prepared rows of the redesign
+  `test/149` (112 tests), `test/147` rewritten for the new limit (172 tests). 59 of the 133 prepared rows of the redesign
   fail on 636fa1c9; 88 of the 112 rows of `test/149` fail on 4f6a61f2, and each fix taken out alone fails only its own
   rows. Of 129 mutants of the teardown code `test/147` and `test/148` kill 120; older tests kill 4 of the other 9 and 5
   are equivalent. Of 52 mutants of the small fixes 46 are killed; the other 6 change nothing visible. In `test/125` 34
@@ -179,6 +179,10 @@ in brackets the 95 % interval over the 11 rows of one comparison.
   `soak-calibration.json` (untimed recut; no count, threshold or throughput differs).
 - **Gate on 0d3222f** (node v26.8.2): `npm test` 5654 tests, 0 fail, 16 skipped; `npm run test:gc` 5727 tests, 0 fail, 3
   skipped.
+- **Error text in `test/147` and `test/148`.** A disposal that recurses until the stack overflows can throw an
+  `AggregateError` nested hundreds to thousands of levels deep, and the test helper that prints it could overflow too.
+  This failed one row of `test/147` once, in a later gate. The helper now stops after 100 levels, with a test of its own.
+  The engine did not change.
 
 ## [1.6.1] -- 2026-12-19
 
