@@ -14,12 +14,13 @@ export function rep1(text, a, b, what) {
 }
 // Counter hooks (every row builds with them; hw / pins / unpins are part of the pinned tuples). Observation only: each hook is a
 // call placed after an existing statement, never changing a branch. hw = max length of pinnedHead + scopePinHead (walked on each
-// pin event); pins = disposeNode pin events (running -> pinnedHead, scope-owned -> scopePinHead); unpins = unpinOwn removals
+// pin event); pins = disposal pin events (teardown; disposeNode before 1.6.2) (running -> pinnedHead, scope-owned -> scopePinHead); unpins = unpinOwn removals
 // from pinnedHead (free or move to the scope list). The before build has no scopePinHead / unpinOwn: its tuple has hw / pins only.
 export function withHooks(text) {
     const coded = text.includes("function unpinOwn(");
-    let t = rep1(text, "            pinnedHead = node;\n", "            pinnedHead = node; globalThis.__B230.pin(pinnedHead, " + (coded ? "scopePinHead" : "null") + ");\n", "hook pinnedHead = node");
+    let t = text.includes("function teardown(") ? rep1(text, "                    pinnedHead = n;\n                } else if (sp) {\n", "                    pinnedHead = n; globalThis.__B230.pin(pinnedHead, scopePinHead);\n                } else if (sp) {\n", "hook pinnedHead = n") : rep1(text, "            pinnedHead = node;\n", "            pinnedHead = node; globalThis.__B230.pin(pinnedHead, " + (coded ? "scopePinHead" : "null") + ");\n", "hook pinnedHead = node");
     if (coded) {
+        if (text.includes("function teardown(")) t = rep1(t, "                    scopePinHead = n;\n                } else {\n", "                    scopePinHead = n; globalThis.__B230.pin(pinnedHead, scopePinHead);\n                } else {\n", "hook scopePinHead = n"); else
         t = rep1(t, "            scopePinHead = node;\n", "            scopePinHead = node; globalThis.__B230.pin(pinnedHead, scopePinHead);\n", "hook scopePinHead = node");
         t = rep1(t, "        if (p === null) pinnedHead = n.nextFree; else p.nextFree = n.nextFree;\n        if (so) {", "        if (p === null) pinnedHead = n.nextFree; else p.nextFree = n.nextFree;\n        globalThis.__B230.unpins++;\n        if (so) {", "hook unpinOwn removal");
     }
@@ -32,15 +33,11 @@ globalThis.__B230 = { pins: 0, unpins: 0, hw: 0, hit: {}, pin(a, b) { this.pins+
 const HIT = (n) => "globalThis.__B230.hit." + n + "++;";
 const L = {
     // Each control DROPS one statement of the coded build and puts a hit counter (globalThis.__B230.hit.NAME) in its place, so a
-    // row can assert the dropped statement was reached (a plant with no reach row is void). CTLX-NOLOOP / CTLX-NOPAIR drop a
-    // condition clause (no counter possible): their reach rows are B2's (test/125 A-L34, zEarly / yEarly 8/8).
-    // disposeNode's flushCur null (H3 R0c)
+    // row can assert the dropped statement was reached (a plant with no reach row is void).
+    // enterDeath's flushCur null (H3 R0c; disposeNode's before 1.6.2)
     CTLR0c: (t) => rep1(t, "if (node === flushCur) flushCur = null;", "if (node === flushCur) " + HIT("CTLR0c"), "CTLR0c flushCur null"),
     // severStale's gen-moved release (H1 R7a)
     CTLR7: (t) => rep1(t, "} else unpinOwn(node);   // R7a (F-b224-1)", "} else { " + HIT("CTLR7") + " }   // R7a (F-b224-1)", "CTLR7 H1 unpinOwn"),
-    // disposeOwned loop gen test (H6) / disposeNode pair gen test (H2)
-    "CTLX-NOLOOP": (t) => rep1(t, "while (node.gen === g && (child = node.firstOwned) !== null) {", "while ((child = node.firstOwned) !== null) {", "CTLX-NOLOOP H6"),
-    "CTLX-NOPAIR": (t) => rep1(t, "if (node.gen === g && node.cleanupFn !== undefined) runOwnCleanup(node);", "if (node.cleanupFn !== undefined) runOwnCleanup(node);", "CTLX-NOPAIR H2"),
     // rerunCleanupEffect's catch armDepth-- (H9)
     CTLR1D: (t) => rep1(t, "            runCleanup(node);\n        } catch (err) {\n            armDepth--;   // R1bNZ: throw exit\n            if (node.gen === g) {\n                node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);",
         "            runCleanup(node);\n        } catch (err) {\n            " + HIT("CTLR1D") + "\n            if (node.gen === g) {\n                node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);", "CTLR1D H9 catch decrement"),

@@ -13,7 +13,8 @@
  * Invariant (TASK 1): each world is a fresh registry, so a preset equals "N real ops whose nodes all died".
  * That holds for the node stamps because createNode resets version, evalVersion and markEpoch to 0 and
  * dispose resets revertEpoch / preBatchVersion to 0 on every allocation, so no stamp outlives its node; it
- * holds for gen because a fresh-built slot preset to G is a slot recycled G times. The signed-distance order
+ * holds for gen because a fresh-built slot preset to G is a slot whose gen was bumped G times (1.6.2: twice per
+ * disposal, once per destroy(); gen is compared for equality only). The signed-distance order
  * invariant (`((a-b)|0) > 0`) is kept by construction: every stamp is assigned FROM the preset counter, so
  * every distance the engine takes is between two values of the same (preset) sequence. What a preset does
  * break is the 0 "unset" sentinel when the counter can reach 0 -- that is a FINDING, not a lane artifact.
@@ -148,7 +149,7 @@ export const REWRITES = Object.freeze([
     entry({ counter: 'statTotalAllocations', required: true, lhs: 'var statTotalAllocations', lhsFrozen: 'let statTotalAllocations', init: '0', ident: 'statTotalAllocations', bumps: bumps('statTotalAllocations') }),
     entry({ counter: 'statTotalDisposals', required: true, lhs: 'var statTotalDisposals', lhsFrozen: 'let statTotalDisposals', init: '0', ident: 'statTotalDisposals', bumps: bumps('statTotalDisposals') }),
     // gen lives on nodes: the rewrite targets the ReactiveNode constructor (its doc line pins the site).
-    // Bump sites: disposeNode `node.gen`, destroy `n.gen`.
+    // Bump sites: enterDeath `node.gen`, teardown's epilogue and destroy `n.gen` (1.6.2: two bumps per disposal).
     entry({
         counter: 'gen', required: true, init: '0', ident: 'gen', bumps: bumps('node.gen', 'n.gen'),
         lhs: '/** Recycle generation: bumped on dispose, used to invalidate stale scheduler closures and disposer handles. */\n        this.gen',

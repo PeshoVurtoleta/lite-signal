@@ -25,7 +25,7 @@
 export const NAMES = Object.freeze([
     "cursorHit",      // 0  read fast path: cursor reused the existing link (x4 sites)
     "linkAlloc",      // 1  link actually WIRED (past allocateLink's abort + same-pass dedup)
-    "linkFree",       // 2  freeLink entry (sever)
+    "linkFree",       // 2  a dep link returned to the pool: freeLink entry (sever) + teardown's dep-link loop (1.6.2: freeLink's steps inline)
     "markStamp",      // 3  markDownstream stamped a node's markEpoch (first visit this write)
     "markEdge",       // 4  markDownstream walked one subscriber edge
     "scHit",          // 5  refreshComputed CLEAN SHORT-CIRCUIT hit (the 1.5.0 markEpoch gate)
@@ -81,6 +81,11 @@ export const EDITS = Object.freeze([
         `// visit-anatomy: watch/when/whenAsync re-export STRIPPED (would bind a second, uninstrumented engine)`, 1],
     [`function freeLink(link, target, source) {`,
         `function freeLink(link, target, source) { ${bump(I.linkFree)}`, 1],
+    // 1.6.2 (dispose redesign): a disposal returns the node's own dep links inline in teardown, where 1.6.1's disposeNode
+    // called freeLink. Sub links were inline before too and stay uncounted.
+    // While no cleanup throws, linkFree equals 1.6.1's; after a throw it can differ (1.6.1 disposed in another order and left nodes live).
+    [`const src = d.source, nx = d.nextDep, pS = d.prevSub, nS = d.nextSub;`,
+        `${bump(I.linkFree)}const src = d.source, nx = d.nextDep, pS = d.prevSub, nS = d.nextSub;`, 1],
     [`                if (t.markEpoch !== gv) {`,
         `                ${bump(I.markEdge)}if (t.markEpoch !== gv) { ${bump(I.markStamp)}`, 2],   // F-b33-1: markDownstream + its markDownstreamInEval twin
     [`if (node.evalVersion !== 0 && ((node.markEpoch - node.evalVersion) | 0) <= 0) {`,

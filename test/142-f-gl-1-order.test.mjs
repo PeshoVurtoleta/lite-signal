@@ -3,7 +3,7 @@
  * the wrong-order / null-deref family of the "guarded owner + child" shape).
  *
  * Oracle (independent of the coder): .handoff/f-gl-1/PLAN.md ASSERTIONS A5 A6 A7 A8 A9 + the proposal PROPOSAL-f-gl-1.md (bde22da9) +
- * LEDGER #93 (order), #142 (queued owners), #56 (child cleanup throws -> child stays live; E3 KNOWN), #111 (4) (U1: the reorder vs unrelated
+ * LEDGER #93 (order), #142 (queued owners), ruling R-1 of 1.6.2 (replaces #56: a child whose cleanup throws is gone; E3, A7), #111 (4) (U1: the reorder vs unrelated
  * effects), #35 / F21 (Y1 Y2: a recycled slot must not be served early). Row bodies are ported VERBATIM from the R1 / R1b research kernels
  * (.handoff/research/f-gl-1/r1/order.mjs, order-r1b.mjs); the only edit is B2's want ([1,'|','off'], the owner's rerun drops the child so the
  * child's own write never shows). Expected values: the 19 OF rows carry the SPEC order in their own `want`; the 11 REPORT rows (S1 S3 S4 S5 P2
@@ -11,9 +11,9 @@
  * Rows that print V8 error text (the "Cannot read properties of null (reading " prefix) are V8-version-bound: pinned on node v26.8.2.
  *
  * Row kinds in titles: OF = an order expectation (red on the old code unless the title says PIN); REPORT = the A1 golden of a boundary row;
- * KNOWN = today's behaviour pinned exactly (E3, LEDGER #56: the child's cleanup throw leaves the child live and it re-runs on a later write).
+ * R-1 = the ruled behaviour of 1.6.2 (E3: the child's cleanup throws, the child is gone all the same and nothing of it runs on a later write).
  * A6 MUST-FAIL: the live Signal.js minus its one flushEffects call line (matched exactly once) is written to a mkdtemp dir and imported; exactly
- * 23 rows go red (the 20 A6 rows + the 3 H1b rows ONLYTOP NOEVAL NOGENSTOP) and each red output deepEquals the base (1ba7a831) golden. The same 23 rows go red on
+ * 24 rows go red (the 20 A6 rows + the 4 H1b rows ONLYTOP OWNERTHROW NOEVAL NOGENSTOP) and each red output deepEquals the base (1ba7a831) golden. The same 24 rows go red on
  * the frozen 1ba7a831 fixture itself. H1b rows (H1-*) are exact tuples probed on the landed file, each killing one named engine mutant (comments at the rows).
  * A8 / A9 run in children (--expose-gc [--single-threaded]) via test/fixtures/f-gl-1/child.mjs; a child that lacks gc, or is killed, FAILS its row.
  * No todo, no skip: a missing fixture or a wrong sha FAILS.
@@ -76,7 +76,7 @@ row('S4', null, (r, t, act) => { let n = 0; const u = r.signal({ v: 1 }), k = r.
 row('S5', null, (r, t, act) => { const q = []; const on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (on()) r.effect(() => { t.push(u().v); }, { scheduler: (run) => { q.push(run); } }); else t.push('off'); }); while (q.length) q.shift()(); t.push('|'); act(() => u.set(null)); act(() => r.batch(() => { on.set(false); while (q.length) q.shift()(); })); });   // deferred child thunk run inside a batch while the owner is QUEUED
 row('E1', [1, '|', 'ERR:O'], (r, t, act) => { const on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (on()) r.effect(() => { t.push(u().v); }); else throw new Error('O'); }); t.push('|'); act(() => r.batch(() => { u.set(null); on.set(false); })); });
 row('E2', [1, '|', 'ERR:C'], (r, t, act) => { const on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (on()) { r.effect(() => { t.push(u().v); }); r.onCleanup(() => { throw new Error('C'); }); } else t.push('off'); }); t.push('|'); act(() => r.batch(() => { u.set(null); on.set(false); })); });
-row('E3', null, (r, t, act) => { const on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (on()) r.effect(() => { const x = u(); t.push(x === null ? 'cnull' : x.v); r.onCleanup(() => { throw new Error('K'); }); }); else t.push('off'); }); t.push('|'); act(() => r.batch(() => { u.set(null); on.set(false); })); t.push('|'); act(() => u.set({ v: 7 })); });   // #56: child cleanup throws -> child stays live
+row('E3', null, (r, t, act) => { const on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (on()) r.effect(() => { const x = u(); t.push(x === null ? 'cnull' : x.v); r.onCleanup(() => { throw new Error('K'); }); }); else t.push('off'); }); t.push('|'); act(() => r.batch(() => { u.set(null); on.set(false); })); t.push('|'); act(() => u.set({ v: 7 })); });   // R-1: the child's cleanup throws, the child is gone
 row('E4', null, (r, t, act) => { const on = r.signal(true), u = r.signal({ v: 1 }), z = r.signal(0); r.effect(() => { if (z()) throw new Error('Z'); }); r.effect(() => { if (on()) r.effect(() => { const x = u(); if (x === null) throw new Error('I'); t.push(x.v); }); else throw new Error('O'); }); t.push('|'); act(() => r.batch(() => { u.set(null); z.set(1); on.set(false); })); });   // error order: child dirty first, unrelated thrower, owner throws
 row('P1', [1, '|', 'off'], (r, t, act) => { const x = r.signal(0); const { on, u } = guard(r, t); r.effect(() => { if (x()) on.set(false); }); t.push('|'); act(() => r.batch(() => { x.set(1); u.set(null); })); });   // X (writes on) queued before the child
 row('P2', null, (r, t, act) => { const x = r.signal(0); const { on, u } = guard(r, t); r.effect(() => { if (x()) on.set(false); }); t.push('|'); act(() => r.batch(() => { u.set(null); x.set(1); })); });   // boundary: the child runs before the write that queues its owner
@@ -95,9 +95,13 @@ row('U1', null, (r, t, act) => { const u = r.signal(1), k = r.signal(0), z = r.s
 row('B1', [1, '|', 1, 'off'], (r, t, act) => { const k = r.signal(0), on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { k(); if (on()) { r.effect(() => { t.push(u().v); }); if (k() === 1) u.set(null); } else t.push('off'); }); r.effect(() => { if (k() === 1) on.set(false); }); t.push('|'); act(() => k.set(1)); });
 row('B2', [1, '|', 'off'], (r, t, act) => { const k = r.signal(0), on = r.signal(true), u = r.signal({ v: 1 }); r.effect(() => { if (k() === 1) on.set(false); }); r.effect(() => { k(); if (on()) { r.effect(() => { t.push(u().v); }); if (k() === 1) u.set(null); } else t.push('off'); }); t.push('|'); act(() => k.set(1)); });
 // ---- H1b: mutant-killing rows (each expected value is the exact tuple probed on the LANDED file; named mutant in the row comment) ----
-// kills ONLYTOP (only the top owner runs): O -> M -> C, O and M QUEUED; O's rerun throws K from a throwing sibling cleanup under M, #56 keeps M live
-// and QUEUED, C survives. Owner-first: M then C (the mutant runs C before M). OF row, red on the old code.
-row('H1-ONLYTOP', ["O0", "M", "C", "|", "M", "C", "ERR:K", "|", "C"], (r, t, act) => { const a = r.signal(0), b = r.signal(0), c = r.signal(0); let first = true; const K = () => { if (first) { first = false; throw new Error('K'); } }; r.effect(() => { const va = a(); t.push('O' + va); if (va === 0) { r.effect(() => { b(); t.push('M'); r.effect(() => { c(); t.push('C'); }); r.effect(() => { r.onCleanup(K); }); }); } }); t.push('|'); act(() => r.batch(() => { c.set(1); b.set(1); a.set(1); })); t.push('|'); act(() => c.set(2)); });
+// kills ONLYTOP (only the top owner runs): O -> M -> C, all QUEUED, O only through a computed whose value did not change: O's check finds it clean, M and C
+// survive it. Owner-first: M, then its new C (the mutant runs the old C before M). OF row, red on the old code. (Up to 1.6.1 the row let M survive through
+// a throwing cleanup, #56; since R-1 a re-run owner takes its whole tree with it: next row.)
+row('H1-ONLYTOP', ["O", "M", "C", "|", "M", "C", "|", "C"], (r, t, act) => { const a = r.signal(0), b = r.signal(0), c = r.signal(0), k = r.computed(() => a() >= 0); r.effect(() => { k(); t.push('O'); r.effect(() => { b(); t.push('M'); r.effect(() => { c(); t.push('C'); }); }); }); t.push('|'); act(() => r.batch(() => { c.set(1); b.set(1); a.set(1); })); t.push('|'); act(() => c.set(2)); });
+// R-1: O's rerun throws K from a cleanup under M. The cascade finishes all the same: M and C are gone before their own turn and on the later write; O's body
+// does not run (1.6.1: M stayed live: "M", "C", "ERR:K", "|", "C"). OF row, red on the old code.
+row('H1-OWNERTHROW', ["O0", "M", "C", "|", "ERR:K", "|"], (r, t, act) => { const a = r.signal(0), b = r.signal(0), c = r.signal(0); let first = true; const K = () => { if (first) { first = false; throw new Error('K'); } }; r.effect(() => { const va = a(); t.push('O' + va); if (va === 0) { r.effect(() => { b(); t.push('M'); r.effect(() => { c(); t.push('C'); }); r.effect(() => { r.onCleanup(K); }); }); } }); t.push('|'); act(() => r.batch(() => { c.set(1); b.set(1); a.set(1); })); t.push('|'); act(() => c.set(2)); });
 // kills NOREPAIR (no QUEUED clear in the owner catch): the owner's PRE-WALK throws (onDisconnect hook), so the run-start clear never happened; the clear
 // must keep the owner's own later entry from re-running it. Regression pin: green on the old code too (the old code never walked owners).
 row('H1-NOREPAIR', ["O1", "c0", "|", "c1", "ERR:H"], (r, t, act) => { const sel = r.signal(true), p = r.signal(1), u = r.signal(0); let boom = false; r.observeObservers(p, { onDisconnect() { if (boom) { boom = false; throw new Error('H'); } } }); const C = r.computed(() => sel() ? p() : -1); r.effect(() => { t.push('O' + C()); r.effect(() => { t.push('c' + u()); }); }); boom = true; t.push('|'); act(() => r.batch(() => { u.set(1); sel.set(false); })); });
@@ -117,7 +121,7 @@ const PINS = {
     S3: [1, "|", NUL, "q1", "off"],
     S4: [1, "|", 2, "osched+0"],
     S5: [1, "|", "off", NUL],
-    E3: [1, "|", "cnull", "ERR:K", "|", "ERR:K"],   // KNOWN, LEDGER #56
+    E3: [1, "|", "ERR:K", "|"],   // R-1 (1.6.1: the child stayed live and ran: [1, "|", "cnull", "ERR:K", "|", "ERR:K"])
     E4: [1, "|", "AGG[O;Z]"],
     P2: [1, "|", "off", NUL],
     C3: [1, "Etrue", "|", "Efalse", NUL],
@@ -126,7 +130,7 @@ const PINS = {
     L1: [1, "|", "off", "oruns2"],
     U1: ["O", "i1", "z0", "|", "O", "i2", "z1"],
 };
-// The 20 A6 rows (+ 3 H1b rows below) expected red without the call line, with the BASE (1ba7a831) golden of each (r1/rows.txt base section + out-r1b.txt base).
+// The 20 A6 rows (+ 4 H1b rows below) expected red without the call line, with the BASE (1ba7a831) golden of each (r1/rows.txt base section + out-r1b.txt base).
 const BASE_RED = {
     G2: ["i0", "O0", "|", "i1", "i1", "O1", "|", "i2", "O2"],
     G3: ["O0", "i0", "|", "i1", "O10", "i1", "|", "i2", "O20", "i2"],
@@ -148,21 +152,22 @@ const BASE_RED = {
     L1: [1, "|", "off", NUL, "oruns2"],
     U1: ["O", "i1", "z0", "|", "i2", "z1", "O", "i2"],
     B1: [1, "|", 1, "off", NUL],
-    "H1-ONLYTOP": ["O0", "M", "C", "|", "C", "O1", "ERR:K", "|"],
+    "H1-ONLYTOP": ["O", "M", "C", "|", "C", "M", "C", "|", "C"],
+    "H1-OWNERTHROW": ["O0", "M", "C", "|", "C", "O1", "ERR:K", "|"],
     "H1-NOEVAL": ["O0:0", "C0", "|", "C1", "O1:0", "C1", "O1:1", "C1", "ERR:O"],
     "H1-NOGENSTOP": ["Q0", "O0", "M0", "C0", "Z0", "|", "C1", "Z1", "Q1", "O1", "X0", "X1", "X2", "M0", "C1"],
 };
-const A6_RED = ["B1", "C1", "C2", "C4", "C7", "E1", "E2", "E3", "E4", "G2", "G3", "G4", "G6", "H1-NOEVAL", "H1-NOGENSTOP", "H1-ONLYTOP", "L1", "P1", "P3", "S2", "U1", "Y1", "Y2"];   // 20 A6 rows + 3 H1b rows (measured on the stripped control)
+const A6_RED = ["B1", "C1", "C2", "C4", "C7", "E1", "E2", "E3", "E4", "G2", "G3", "G4", "G6", "H1-NOEVAL", "H1-NOGENSTOP", "H1-ONLYTOP", "H1-OWNERTHROW", "L1", "P1", "P3", "S2", "U1", "Y1", "Y2"];   // 20 A6 rows + 4 H1b rows (measured on the stripped control)
 const expectOf = (def) => def.want !== null ? def.want : PINS[def.id];
-const kindOf = (def) => def.want !== null ? "OF" : def.id === "E3" ? "KNOWN #56" : "REPORT pin";
+const kindOf = (def) => def.want !== null ? "OF" : def.id === "E3" ? "R-1" : "REPORT pin";
 
 describe("coverage floor", () => {
-    it("37 rows = 25 OF (19 + B2 sanity + 5 H1b mutant-killers) + 11 REPORT pins + E3 KNOWN; every A6 row is present", () => {
-        assert.equal(ROWS.length, 37);
-        assert.equal(ROWS.filter((d) => d.want !== null).length, 25);
+    it("38 rows = 26 OF (19 + B2 sanity + 6 H1b rows) + 11 REPORT pins + E3 (R-1); every A6 row is present", () => {
+        assert.equal(ROWS.length, 38);
+        assert.equal(ROWS.filter((d) => d.want !== null).length, 26);
         assert.deepEqual(ROWS.filter((d) => d.want === null).map((d) => d.id).sort(), ["C3", "C5", "C6", "E3", "E4", "L1", "P2", "S1", "S3", "S4", "S5", "U1"]);
         assert.deepEqual(Object.keys(PINS).sort(), ROWS.filter((d) => d.want === null).map((d) => d.id).sort());
-        assert.equal(new Set(ROWS.map((d) => d.id)).size, 37);
+        assert.equal(new Set(ROWS.map((d) => d.id)).size, 38);
         for (const id of A6_RED) assert.ok(ROWS.some((d) => d.id === id), "row " + id);
         assert.deepEqual(Object.keys(BASE_RED).sort(), A6_RED);
     });
@@ -179,27 +184,22 @@ describe("A5 order rows on the engine under test (../Signal.js)", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
-// A7 (Q2 (a)): the owner's run throws K while the entry's child survives and then throws its own TypeError, one flush.
-// Shape = E3 + a child body that throws on null: the child's cleanup K throws when the owner re-runs (#56: the child stays live), the child's
-// body then reads null. Spec: ONE flush error, an AggregateError of exactly [K, TypeError] in that order (owner first, then the child).
-// Control (the call line stripped): the child's entry runs FIRST, so the TypeError is recorded before K.
+// A7 (Q2 (a), ruling R-1): errors of one flush in throw order, owner first. The owner's re-run throws K (a child's cleanup); the cascade finishes, so the
+// other child is gone before its own entry and never reads null (1.6.1: a child whose own cleanup threw stayed live and added its TypeError after K). An
+// unrelated effect after the owner throws Q. Spec: one AggregateError of exactly [K, Q].
+// Control (the call line stripped): the child's entry runs FIRST, so its TypeError comes before K: [TypeError, K, Q].
 // ---------------------------------------------------------------------------------------------------------------------------------------
 function shapeA7(L) {
     const r = L.createRegistry({ maxNodes: 256, maxLinks: 1024, onCapacityExceeded: 'grow' });
     const on = r.signal(true), u = r.signal({ v: 1 });
-    r.effect(() => { if (on()) r.effect(() => { void u().v; r.onCleanup(() => { throw new Error('K'); }); }); });
-    let caught = null, flushes = 0;
-    try { flushes++; r.batch(() => { u.set(null); on.set(false); }); } catch (e) { caught = e; }
-    return { caught, flushes };
+    r.effect(() => { if (on()) { r.effect(() => { void u().v; }); r.effect(() => { r.onCleanup(() => { throw new Error('K'); }); }); } });
+    r.effect(() => { if (!on()) throw new Error('Q'); });
+    let caught = null;
+    try { r.batch(() => { u.set(null); on.set(false); }); } catch (e) { caught = e; }
+    return caught instanceof AggregateError ? caught.errors.map((e) => e instanceof TypeError ? "TypeError" : e.message) : "not an AggregateError: " + caught;
 }
-describe("A7-BOTHTHROW: owner-side K and the surviving child's TypeError in one flush", () => {
-    it("A7-BOTHTHROW: AggregateError, errors.length 2, errors[0].message 'K', errors[1] instanceof TypeError", () => {
-        const { caught } = shapeA7(ME);
-        assert.ok(caught instanceof AggregateError, "got " + String(caught));
-        assert.equal(caught.errors.length, 2);
-        assert.equal(caught.errors[0].message, "K");
-        assert.ok(caught.errors[1] instanceof TypeError);
-    });
+describe("A7-BOTHTHROW: the owner's K and a later effect's Q in one flush", () => {
+    it("A7-BOTHTHROW: AggregateError with errors exactly [K, Q], nothing of the doomed child", () => assert.deepEqual(shapeA7(ME), ["K", "Q"]));
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -227,14 +227,14 @@ async function loadStripped() {
     writeFileSync(file, parts[0] + parts[1], "utf8");
     return { L: await import(pathToFileURL(file).href), file };
 }
-describe("A6-MUSTFAIL: without the call line exactly the 23 A6 + H1b rows go red, each equal to the base golden", () => {
+describe("A6-MUSTFAIL: without the call line exactly the 24 A6 + H1b rows go red, each equal to the base golden", () => {
     it("A6-MUSTFAIL fixture identity: frozen base is 1ba7a831 and carries no call line / no runQueuedOwners", () => {
         assert.equal(sha8(BASE_PATH), "1ba7a831");
         const t = readFileSync(BASE_PATH, "utf8");
         assert.equal((t.match(CALL_RE) || []).length, 0);
         assert.equal(t.includes("runQueuedOwners"), false);
     });
-    it("A6-MUSTFAIL live Signal.js minus the call line (mkdtemp copy): red set is exactly the 23 rows; red outputs deepEqual the base goldens", async () => {
+    it("A6-MUSTFAIL live Signal.js minus the call line (mkdtemp copy): red set is exactly the 24 rows; red outputs deepEqual the base goldens", async () => {
         const { L, file } = await loadStripped();
         assert.notEqual(L, ME);
         try {
@@ -242,18 +242,16 @@ describe("A6-MUSTFAIL: without the call line exactly the 23 A6 + H1b rows go red
         assert.deepEqual(Object.keys(red).sort(), A6_RED);
         for (const id of A6_RED) assert.deepStrictEqual(red[id], BASE_RED[id], id);
         assert.equal(rest.length, ROWS.length - A6_RED.length);
-        // A7 control on the same build: the child's TypeError is recorded before K (not the spec order [K, TypeError])
-        const { caught } = shapeA7(L);
-        assert.ok(!(caught instanceof AggregateError && caught.errors.length === 2 && caught.errors[0].message === "K" && caught.errors[1] instanceof TypeError), "A7 control must differ from the spec order");
+        // A7 control on the same build: the child runs before its owner
+        assert.deepEqual(shapeA7(L), ["TypeError", "K", "Q"]);
         } finally { rmSync(join(file, ".."), { recursive: true, force: true }); }
     });
-    it("A6-MUSTFAIL frozen 1ba7a831: the same 23 rows go red with the same base goldens", () => {
+    it("A6-MUSTFAIL frozen 1ba7a831: the same 24 rows go red with the same base goldens", () => {
         const { red, rest } = redSet(BASE);
         assert.deepEqual(Object.keys(red).sort(), A6_RED);
         for (const id of A6_RED) assert.deepStrictEqual(red[id], BASE_RED[id], id);
         assert.equal(rest.length, ROWS.length - A6_RED.length);
-        const { caught } = shapeA7(BASE);
-        assert.ok(!(caught instanceof AggregateError && caught.errors.length === 2 && caught.errors[0].message === "K" && caught.errors[1] instanceof TypeError));
+        assert.deepEqual(shapeA7(BASE), ["TypeError", "K", "Q"]);
     });
 });
 

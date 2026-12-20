@@ -522,9 +522,11 @@ function a6Run(edits) {
 }
 
 describe('RESET (S3a, TASK 8a): top-level rreset, private cleanup fixture t 0 / 1 / 2', () => {
-    it('each t: the world passes; reset-top 1; one O8 + one OW check; census teed beside the lane: op-2 = s0.activeNodes + 2t, op-4 = s0.activeLinks - t, probe id = max + 1 (S0 facts)', () => {
-        // probed b163 S3a on BASE (Signal.js 482a1d98): [s0 nodes, s0 links, op-2 during reset, op-4, probe op-1 id]
-        const WANT = { 0: [7, 6, 7, 6, 8], 1: [7, 6, 9, 5, 8], 2: [8, 7, 12, 5, 9] };
+    it('each t: the world passes; reset-top 1; one O8 + one OW check; census teed beside the lane: op-2 = s0.activeNodes, each id once, op-4 = s0.activeLinks, probe id = max + 1', () => {
+        // [s0 nodes, s0 links, op-2 during reset, op-4, probe op-1 id] on BASE. Ruling R-1 (1.6.2): the disposal of a throwing
+        // cleanup finishes, so reset() announces each node once and P, Q, R die before their leaf at every t.
+        // 1.6.0 / 1.6.1 (retries): op-2 + 2t, op-4 - t: t=1 [7, 6, 9, 5, 8], t=2 [8, 7, 12, 5, 9]
+        const WANT = { 0: [7, 6, 7, 6, 8], 1: [7, 6, 7, 6, 8], 2: [8, 7, 8, 7, 9] };
         for (const t of [0, 1, 2]) {
             const tee = [];
             let s0 = null, on = false;
@@ -543,8 +545,9 @@ describe('RESET (S3a, TASK 8a): top-level rreset, private cleanup fixture t 0 / 
             const op2 = tee.filter((e) => e[0] === 2), op4 = tee.filter((e) => e[0] === 4), op1 = tee.filter((e) => e[0] === 1);
             assert.equal(op1.length, 1, 't=' + t + ': the probe is the only create after the hook');
             assert.deepEqual([s0[0], s0[1], op2.length, op4.length, op1[0][1]], WANT[t], 't=' + t);
-            assert.equal(op2.length, s0[0] + 2 * t);
-            assert.equal(op4.length, s0[1] - t);
+            assert.equal(op2.length, s0[0]);
+            assert.equal(new Set(op2.map((e) => e[1])).size, s0[0], 't=' + t + ': no id twice');
+            assert.equal(op4.length, s0[1]);
             assert.ok(op1[0][1] > Math.max(...op2.map((e) => e[1])));
         }
     });
@@ -566,7 +569,7 @@ describe('RESET (S3a, TASK 8a): top-level rreset, private cleanup fixture t 0 / 
             ['O5', 'kind-count', 'reset t=0: signals=2 != 0'],
             ['O5', 'node-count', 'reset t=0: activeNodes=7 != 0'],
             ['O5', 'link-count', 'reset t=0: activeLinks=6 != 0'],
-            ['O8', 'mirror-links', 'reset t=0: op-2 count 0 != s0.activeNodes 7 + 2t'],
+            ['O8', 'mirror-links', 'reset t=0: op-2 count 0 != s0.activeNodes 7'],
             ['OW', 'reset-cleanup', 'reset t=0: cleanup log [] != [Q,P]'],
         ]);
     });
@@ -602,16 +605,51 @@ describe('RESET (S3a, TASK 8a): top-level rreset, private cleanup fixture t 0 / 
         const lane = patched('hook', (hk) => (fn) => hk((o, a, b) => { if (o !== 2) fn(o, a, b); }));
         for (const [t, n] of [[0, 7], [1, 7], [2, 8]]) {
             const r = run(resetScript(t), { laneOps: lane });
-            assert.deepEqual(failRows(r), [['O8', 'mirror-links', 'reset t=' + t + ': op-2 count 0 != s0.activeNodes ' + n + ' + 2t']], 't=' + t);
+            assert.deepEqual(failRows(r), [['O8', 'mirror-links', 'reset t=' + t + ': op-2 count 0 != s0.activeNodes ' + n]], 't=' + t);
         }
     });
     it('must-fail: op 4 silenced -> O8 mirror-links (the rule-I3 op-4 count); an extra op 2 per round 1 -> O8', () => {
         const no4 = patched('hook', (hk) => (fn) => hk((o, a, b) => { if (o !== 4) fn(o, a, b); }));
         assert.deepEqual(failRows(run(resetScript(0), { laneOps: no4 })), [['O8', 'mirror-links', 'reset t=0: op-4 count 0 != rule I3 6 (s0.activeLinks 6)']]);
         const dup2 = patched('hook', (hk) => (fn) => hk((o, a, b) => { fn(o, a, b); if (o === 2) fn(o, a, b); }));
-        const r = run(resetScript(0), { laneOps: dup2 });
-        assert.equal(r.failure.fails[0].oracle, 'O8');
-        assert.equal(r.failure.fails[0].detail, 'reset t=0: op-2 count 14 != s0.activeNodes 7 + 2t');
+        assert.deepEqual(failRows(run(resetScript(0), { laneOps: dup2 })), [['O8', 'mirror-links', 'reset t=0: op-2 count 14 != s0.activeNodes 7']]);
+    });
+    it('must-fail: one node announced twice and another not at all (the count is right) -> O8 announced again', () => {
+        // the second op 2 (Q, id 7) names P (id 6) again: 7 events, 6 ids (failF keeps the first O8 mirror-links row of a step)
+        const swap = patched('hook', (hk) => (fn) => { let n = 0, first = 0; return hk((o, a, b) => { if (o === 2 && ++n === 1) first = a; fn(o, o === 2 && n === 2 ? first : a, b); }); });
+        assert.deepEqual(failRows(run(resetScript(0), { laneOps: swap })), [['O8', 'mirror-links', 'reset t=0: op 2 announced 1 node(s) again (7 events, 6 ids)']]);
+    });
+    it('must-fail: the 1.6.1 census (reset() retried a thrower: it and its owner P announced again) -> O8 op-2 count', () => {
+        // Recorded on 1.6.1 (636fa1c9) with this script: op 2 ids t=1 P Q P 5 4 3 2 1 Q, t=2 P R P Q P 5 4 3 2 1 R Q; op 4
+        // without the throwers' leaf edges (their last op 2 came after the leaf's). The old rule (s0.activeNodes + 2t, one rank
+        // drop allowed) passed exactly this stream. Rebuilt here from the clean one, so the row needs no old engine.
+        const OLD = { 1: [6, 7, 6, 5, 4, 3, 2, 1, 7], 2: [6, 8, 6, 7, 6, 5, 4, 3, 2, 1, 8, 7] };
+        const WANT = { 1: [9, 7], 2: [12, 8] };   // [op-2 events, s0.activeNodes]
+        for (const t of [1, 2]) {
+            const ids = [];
+            let on = false, n2 = 0, n4 = 0, P = 0, send = null;
+            const again = [];
+            const lane = withLane((x, op, k) => {
+                const hk = x.W.hook, rs = x.W.reset;
+                x.W.hook = (fn) => {
+                    send = (a, b) => { ids.push(a); fn(2, a, b); };
+                    return hk((o, a, b) => {
+                        if (!on || (o !== 2 && o !== 4)) { fn(o, a, b); return; }
+                        if (o === 4) { if (++n4 > t) fn(o, a, b); return; }   // the first t op 4 are the throwers' leaf edges
+                        n2++;
+                        send(a, b);
+                        if (n2 === 1) P = a;
+                        else if (n2 <= 1 + t) { send(P, b); again.push(a); }   // a thrower: its owner is disposed again
+                    });
+                };
+                x.W.reset = () => { on = true; try { rs(); } finally { on = false; for (const a of again) send(a, 2); } };   // the retry round
+                try { REGISTRY.ops.rreset(x, op, k); } finally { x.W.hook = hk; x.W.reset = rs; }
+            });
+            const rows = failRows(run(resetScript(t), { laneOps: lane }));
+            assert.deepEqual(ids, OLD[t], 't=' + t + ': the rebuilt stream is the recorded one');
+            const [ev, nodes] = WANT[t];
+            assert.deepEqual(rows, [['O8', 'mirror-links', 'reset t=' + t + ': op-2 count ' + ev + ' != s0.activeNodes ' + nodes]], 't=' + t);
+        }
     });
     it('rreset on a dead / absent leaf is a no-op (shrunk script); regExpect stays null', () => {
         for (const t of [0, 1, 2]) {
@@ -650,6 +688,8 @@ describe('RESET (S3a, TASK 8a): top-level rreset, private cleanup fixture t 0 / 
         ['dG', 0, nth('stats', 1, (v) => ({ ...v, poolGrowths: v.poolGrowths + 1 })), ['O5', 'node-count', 'reset t=0: poolGrowths +1 != +0']],
         ['dD', 0, nth('stats', 1, (v) => ({ ...v, totalDisposals: v.totalDisposals - 1 })), ['O5', 'node-count', 'reset t=0: totalDisposals +6 != s0.activeNodes 7']],
         ['rank0', 0, firstOp2(32), ['O8', 'mirror-links', 'reset t=0: op-2 kind ranks E < C < S drop 1 times (allowed 0)']],
+        // R-1: one round at every t, so no drop at t=1 either (1.6.1 allowed one, the retry round)
+        ['rank1', 1, firstOp2(32), ['O8', 'mirror-links', 'reset t=1: op-2 kind ranks E < C < S drop 1 times (allowed 0)']],
         ['rankX', 0, firstOp2(0), ['O8', 'mirror-links', 'reset t=0: op-2 #0 id 6 flags 0x0 is not E / C / S']],
         ['probe', 0, patched('hook', (hk) => (fn) => hk((o, a, b) => { if (o !== 1) fn(o, a, b); })), ['O8', 'mirror-links', 'reset t=0: probe op-1 id -1 not > max op-2 id 7']],
         ['noid', 0, patched('nodeId', () => () => undefined), ['O8', 'mirror-links', 'reset t=0: op-4 count 6 != rule I3 -1 (s0.activeLinks 6)']],

@@ -14,7 +14,7 @@
 //  2 HAZ0 (4 variants) sits in A-R1C; the fill variants are red on before (pool 1280), nofill identical: revert-before.log.
 //  4 H19 lives in destroy()'s body (reset() keeps the pool): A-RESET-SCOPE teeth use destroy(); reset() is an honest row: coded-probe2.json.
 //  5 SNOCALL alone does not rescue P7-in-scope rows (H4 only helps a miss outside a scope): the pair is pinned on P7throw: coded-probe2.json.
-//  6 CTLX-* / CTLR1* reach rows belong to test/125 (B2); here they only stage and load.
+//  6 CTLR1* reach rows belong to test/125 (B2); here they only stage and load.
 //  8 hw = combined pinnedHead + scopePinHead high-water from stage.mjs hooks (equal to U2's -I hw on all 140 rows): gen-expected.mjs.
 //  9 CTLR7 is reached on C0 / E0 but the rows do not change (released at the next depth-0 point): controls.txt.
 import { describe, it } from "node:test";
@@ -128,9 +128,9 @@ const EXP = {
   "sched/direct-eff/grow": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":3,"Y1":true,"Y2":true}},
   "sched/direct-cfirst/grow": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":4,"Y1":true,"Y2":true}},
   "sched/direct-efirst/grow": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":4,"Y1":true,"Y2":true}},
-  "sched/arm-eff/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1024,"Y1":true,"Y2":true}},
-  "sched/arm-cfirst/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1025,"Y1":true,"Y2":true}},
-  "sched/arm-efirst/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1025,"Y1":true,"Y2":true}},
+  "sched/arm-eff/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1023,"Y1":true,"Y2":true}},
+  "sched/arm-cfirst/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1024,"Y1":true,"Y2":true}},
+  "sched/arm-efirst/grow": {"iters":1,"ce":null,"pool":1280,"hw":1,"reached":1,"log":{"err":"arm","text":"X:0 Y:0 Y:1 --after Y:2","active":1024,"Y1":true,"Y2":true}},
   "sched/f21c/grow": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 X:1 --after X:3","active":3,"X2":false,"X3":true}},
   "sched/nothrow-body/grow": {"iters":1,"ce":null,"pool":1024,"hw":1,"reached":1,"log":{"err":null,"text":"X:0 X:1 Y:0 Y:1 --after Y:2","active":3,"Y1":true,"Y2":true}},
   "sched/body-eff/throw": {"iters":1,"ce":null,"pool":1024,"hw":1,"reached":1,"log":{"err":"sched","text":"X:0 X:1 Y:0 Y:1 --after Y:2","active":3,"Y1":true,"Y2":true}},
@@ -142,9 +142,9 @@ const EXP = {
   "sched/direct-eff/throw": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":3,"Y1":true,"Y2":true}},
   "sched/direct-cfirst/throw": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":4,"Y1":true,"Y2":true}},
   "sched/direct-efirst/throw": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 Y:0 Y:1 --after Y:2","active":4,"Y1":true,"Y2":true}},
-  "sched/arm-eff/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1023,"Y1":false,"Y2":false}},
-  "sched/arm-cfirst/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1023,"Y1":false,"Y2":false}},
-  "sched/arm-efirst/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1023,"Y1":false,"Y2":false}},
+  "sched/arm-eff/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1022,"Y1":false,"Y2":false}},
+  "sched/arm-cfirst/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1022,"Y1":false,"Y2":false}},
+  "sched/arm-efirst/throw": {"iters":1,"ce":1,"pool":1024,"hw":1,"reached":1,"log":{"err":"CE:CapacityError: nodes capacity (1024) exc","text":"X:0 --after","active":1022,"Y1":false,"Y2":false}},
   "sched/f21c/throw": {"iters":1,"ce":null,"pool":1024,"hw":0,"reached":1,"log":{"err":"sched","text":"X:0 X:1 --after X:3","active":3,"X2":false,"X3":true}},
   "sched/nothrow-body/throw": {"iters":1,"ce":null,"pool":1024,"hw":1,"reached":1,"log":{"err":null,"text":"X:0 X:1 Y:0 Y:1 --after Y:2","active":3,"Y1":true,"Y2":true}},
   "r7/CW/0/grow": {"iters":3000,"ce":null,"pool":1024,"hw":1,"reached":3000,"log":{"errs":0,"pre":0,"other":null,"activeIn":1,"poolIn":1024,"active":0,"pins":3000,"unpins":3000}},
@@ -296,7 +296,7 @@ describe("A-R7 (disposed by the epilogue's onDisconnect)", () => {
     });
 });
 // A-R7-ESW: R0's holder inside R7 -- scheduler creates effect Y (+ queues it by a write) and rethrows. Coded: yRuns 6000 for 3000
-// iterations = y 2 per iteration (Y keeps its queued run), both policies. CTLR0c (drop disposeNode's flushCur null): y 1.
+// iterations = y 2 per iteration (Y keeps its queued run), both policies. CTLR0c (drop enterDeath's flushCur null): y 1.
 // b245 XA6 (D-b240-7, MERGE M10): red on BEFORE through R7a's pin leak (pool 3072 / CE), not R0c; R0c's teeth = the CTLR0c rows below
 // (the thr1 rows go red under CTLR0c: esw-under-CTLR0c.log in .handoff/b245/xa6/b2/).
 describe("A-R7-ESW", () => {
@@ -323,6 +323,7 @@ describe("A-R7 CTLR7 (H1 dropped)", () => {
     });
 });
 
+// 1.6.2 (R-1): active of the six arm rows is one less than on 1.6.1: the child whose cleanup throws is disposed (#56 left it live).
 // A-R0: flushEffects' catch vs a disposed + recycled entry slot (sched2). Per route (body / cleanup / direct / arm), kinds eff + cfirst +
 // efirst (route x kind rows; efirst = Y builds a computed on u in each run). A-R0-prewalk = the research row L-1 pre-walk (locals.mjs L1-PW); nothrow = body route
 // with a non-throwing scheduler; f21c = KNOWN (c). Y:1 = Y's first post-throw run happened before t.set returned. Coded: Y:1 on every
@@ -374,6 +375,6 @@ describe("A-R0 (R0c: the entry's catch clears QUEUED only while flushCur names t
 
 // ---- controls that B2 (test/125) exercises: patch anchors must apply exactly once on this build (a miss FAILS here, early) ----
 describe("stage.mjs control anchors (each patch applies once and the patched build loads)", () => {
-    for (const c of ["CTLR0c", "CTLR7", "CTLX-NOLOOP", "CTLX-NOPAIR", "CTLR1D", "CTLR1FE", "CTLR1FC", "CTLR1RE", "CTLR1RC", "SNOCALL", "SNOCALL+noH4", "SNOCALL+noH19"])
+    for (const c of ["CTLR0c", "CTLR7", "CTLR1D", "CTLR1FE", "CTLR1FC", "CTLR1RE", "CTLR1RC", "SNOCALL", "SNOCALL+noH4", "SNOCALL+noH19"])
         it("control " + c + " stages and loads", async () => { assert.equal(typeof (await eng(c)).createRegistry, "function"); });
 });

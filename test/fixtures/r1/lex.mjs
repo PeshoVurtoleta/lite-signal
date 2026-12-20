@@ -18,6 +18,7 @@
 //   closes it (that `}` is column 0 and the first `^}` line after start). err = null or the BOUNDS message.
 // registryTokens(code, b) -> [{ kw, idx }]   keyword tokens let / var / const / function at registry scope, i.e.
 //   brace depth 1 inside the bounds AND paren depth 0 (a `for (let i` has paren depth 1; a nested body has depth 2).
+// declarators(code, idx) -> [name]   every name a let / var / const statement at idx declares (the statement ends at its depth-0 `;`).
 // makeLiner(text) -> (offset) => 1-based line number.
 
 function isWordChar(c) {
@@ -161,6 +162,21 @@ export function bounds(code) {
     const first = re2.exec(code);
     if (end < 0 || first === null || first.index !== end) return { start, end, err: 'BOUNDS: close mismatch' };
     return { start, end, err: null };
+}
+
+export function declarators(code, idx) {
+    const names = [];
+    let d = 0, from = idx + /^[a-z]+/.exec(code.slice(idx, idx + 8))[0].length;
+    const add = () => { const m = /^\s*([\w$]*)/.exec(code.slice(from, from + 200)); names.push(m[1]); };
+    add();
+    for (let k = from; k < code.length; k++) {
+        const c = code[k];
+        if (c === '(' || c === '[' || c === '{') d++;
+        else if (c === ')' || c === ']' || c === '}') d--;
+        else if (d === 0 && c === ';') break;
+        else if (d === 0 && c === ',') { from = k + 1; add(); }
+    }
+    return names;
 }
 
 export function registryTokens(code, b) {

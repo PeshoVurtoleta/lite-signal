@@ -509,16 +509,17 @@ describe("D-CS-2: dispose() while fn runs is honoured (A5; kills DEFERDROP, DEFE
         assert.throws(() => r.createScope((d) => { r.onCleanup(() => { throw E; }); d(); return "v"; }), (e) => e === E);
     });
 
-    it("R28d deferred disposal runs after the stamp (kills HONOURBEFORESTAMP)", () => {
+    // 1.6.2: the scope is dead at entry, so its handle has no id inside its own cleanup (1.6.1: the node's number, on both paths). What still tells a
+    // stamped disposer from an unstamped one there is R-4: runWithOwner(disposer) adopts into the dying scope; without the stamp it runs unowned.
+    it("R28d deferred disposal runs after the stamp (kills HONOURBEFORESTAMP): in the scope's own cleanup nodeId(d) is undefined and runWithOwner(d) still adopts, as for a d() after return", () => {
         const run = (defer) => {
-            const r = R(); let seen = "unset", d1;
-            r.createScope((d) => { d1 = d; r.onCleanup(() => { seen = r.nodeId(d1); }); if (defer) d(); });
+            const r = R(); let seen = "unset", d1; const b = r.stats().activeNodes;
+            r.createScope((d) => { d1 = d; r.onCleanup(() => { seen = [r.nodeId(d1), r.runWithOwner(d1, () => { r.effect(() => {}); return r.getOwner() !== undefined; })]; }); if (defer) d(); });
             if (!defer) d1();
-            return seen;
+            return [...seen, r.stats().activeNodes - b];
         };
-        const a = run(true), c = run(false);
-        assert.equal(typeof c, "number");
-        assert.equal(a, c);
+        assert.deepEqual(run(true), [undefined, true, 0]);
+        assert.deepEqual(run(false), [undefined, true, 0]);
     });
 
     // R28c: the deferred disposal runs in the same ambient context as a d() right after return (kills HONOURINTRY,
@@ -692,35 +693,39 @@ describe("D-SCOPEAUD (b205: scope-audit F1 / F2 / F4 / F5)", () => {
         });
     }
 
-    it("A2 [KNOWN] frozen disposer + throwing cleanup (in-fn d() absent and present): the cleanup's CE wins (the TypeError is lost), the owner stays live, d() / dispose(d) no-ops, the getOwner() handle finishes it", () => {
+    // Ruling R-1 (1.6.2, replaces LEDGER #56) for A2, A3, A5: a disposal finishes although a cleanup throws. 1.6.1 left the scope live (1 node) after CE:
+    // d() was a no-op, and only dispose(d) (A3) or the getOwner() handle (A2, A5) finished it. Which error surfaces did not change.
+    it("A2 [R-1] frozen disposer + throwing cleanup (in-fn d() absent and present): the cleanup's CE wins (the TypeError is lost), the scope is gone, d() / dispose(d) / dispose(getOwner() handle) are no-ops", () => {
         for (const inFnD of [false, true]) {
             const t = run("freeze", inFnD, true);
             const tag = "inFnD=" + inFnD;
-            assert.equal(t.caught, t.CE, tag + ": CE propagates");
+            assert.equal(t.caught, t.CE, tag + ": CE propagates as it is");
             assert.equal(t.ret, "unset", tag);
             assert.equal(t.cl(), 1, tag);
-            assert.equal(t.live, 1, tag + ": live");
+            assert.equal(t.live, 0, tag + ": live (1.6.1: 1)");
             t.d0();
-            assert.deepEqual([live(t), t.cl()], [1, 1], tag + ": afterD (stop is one-shot)");
+            assert.deepEqual([live(t), t.cl()], [0, 1], tag + ": afterD");
             t.r.dispose(t.d0);
-            assert.deepEqual([live(t), t.cl()], [1, 1], tag + ": afterDispose (disposer never stamped)");
+            assert.deepEqual([live(t), t.cl()], [0, 1], tag + ": afterDispose");
             assert.equal(t.r.describe(t.d0), undefined, tag);
             t.r.dispose(t.ownerH);
-            assert.equal(live(t), 0, tag + ": getOwner() handle finishes it");
+            assert.deepEqual([live(t), t.cl()], [0, 1], tag + ": afterOwnerHandle");
+            balanced(t.r);
         }
     });
 
-    it("A3 requested stop + throwing cleanup (not frozen): CE propagates, the stop is one-shot (STAMPSAFE-DOUBLESTOP / -DOUBLESTOP2 are EQUIVALENT: the second stop() returns at the disposed flag; this row pins the one-shot outcome), dispose(d) then finishes it", () => {
+    it("A3 [R-1] requested stop + throwing cleanup (not frozen): CE propagates, the scope is gone; the cleanup ran once and no later d() / dispose(d) runs it again (STAMPSAFE-DOUBLESTOP / -DOUBLESTOP2 are EQUIVALENT: the second stop() returns at the disposed flag)", () => {
         const t = run(null, true, true);
         assert.equal(t.caught, t.CE);
         assert.equal(t.ret, "unset");
         assert.equal(t.cl(), 1);
-        assert.equal(t.live, 1);
+        assert.equal(t.live, 0, "live (1.6.1: 1)");
         t.d0();
-        assert.deepEqual([live(t), t.cl()], [1, 1], "afterD: one-shot, no second cleanup");
+        assert.deepEqual([live(t), t.cl()], [0, 1], "afterD");
         t.r.dispose(t.d0);
-        assert.deepEqual([live(t), t.cl()], [0, 1], "afterDispose: the stamp landed (K-4)");
+        assert.deepEqual([live(t), t.cl()], [0, 1], "afterDispose");
         assert.equal(t.r.describe(t.d0), undefined);
+        balanced(t.r);
     });
 
     // F4: kills M-NOPRENULLOBS (the `currentObserver = null;` before effect() in createScope dropped; audit: seen [true], links 2, reruns 1).
@@ -733,14 +738,14 @@ describe("D-SCOPEAUD (b205: scope-audit F1 / F2 / F4 / F5)", () => {
         stop(); d0();
     });
 
-    it("A5 [KNOWN] fn throws E and a cleanup registered in fn throws CE (F1): CE propagates, the owner stays live, d() and dispose(d) are no-ops, the getOwner() handle finishes it", () => {
+    it("A5 [R-1] fn throws E and a cleanup registered in fn throws CE (F1): CE propagates, the scope is gone, d() / dispose(d) / dispose(getOwner() handle) are no-ops", () => {
         const r = R(); const E = new Error("fn"), CE = new Error("cl"); let d0, ownerH, caught = null;
         const b = r.stats().activeNodes;
         try { r.createScope((d) => { d0 = d; ownerH = r.getOwner(); r.effect(() => {}); r.onCleanup(() => { throw CE; }); throw E; }); } catch (e) { caught = e; }
         const t = { caught: caught === CE ? "CE" : caught === E ? "E" : "other", live: r.stats().activeNodes - b, describeD: r.describe(d0) === undefined };
         d0(); r.dispose(d0); t.afterD = r.stats().activeNodes - b;
         r.dispose(ownerH); t.afterOwnerHandle = r.stats().activeNodes - b;
-        assert.deepEqual(t, { caught: "CE", live: 1, describeD: true, afterD: 1, afterOwnerHandle: 0 });
+        assert.deepEqual(t, { caught: "CE", live: 0, describeD: true, afterD: 0, afterOwnerHandle: 0 });   // 1.6.1: live 1, afterD 1
     });
 
     it("A7 second stamp fails (prototype Proxy set trap throws on the 2nd stamp): the trap's own error is rethrown, both stamps attempted in order, scope torn down once (kills STAMPSAFE-PTRONLY / -NEWTE / -REORDER)", () => {

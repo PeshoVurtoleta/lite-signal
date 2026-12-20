@@ -4,6 +4,12 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Disposal is redesigned for 1.6.2 (`Signal.js` 4f6a61f2): a node is dead from the moment its disposal starts, every disposal
+finishes and throws its errors at the end, and a disposal that never settles stops at a limit. The full entry, README,
+`llms.txt` and the `Signal.d.ts` comments follow in a separate docs change; until then their text describes 1.6.1.
+
 ## [1.6.1] -- 2026-12-19
 
 A patch release: engine fixes, no new API. `Watch.js` and the signatures in `Signal.d.ts` are unchanged; of the published

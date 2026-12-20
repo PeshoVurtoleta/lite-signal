@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "task": "SPEC-B-S1cd TASK 11 (burst 8 B6): soak calibration -- DEFAULT_OPS, SCEN_MIN(_SMOKE), CHECK_FLOOR(_SMOKE), TAINT_SKIP_MAX",
- "tool": "node bench/soak/calibration/calibrate.mjs --write ../../../../../../../../var/folders/92/l2sc1xx55mx1mt70vfw3pyg40000gp/T/rel161.rykPT5/cal/bench/soak/calibration/soak-calibration.json --import-throughput <the earlier timed run>",
+ "tool": "node bench/soak/calibration/calibrate.mjs --write ../../../../../../../../var/folders/92/l2sc1xx55mx1mt70vfw3pyg40000gp/T/rd.CZjUki/cal/bench/soak/calibration/soak-calibration.json --import-throughput <the earlier timed run>",
  "guard": "test/41-soak-config.test.mjs (B6 drift guard): config values == cut, every binding cell clears its constant, live smoke re-measure == kernels.<k>.smoke, live main.mjs probe fold == probe.fold",
  "cut": {
   "seed": 12648430,
@@ -374,34 +374,44 @@
   }
  },
  "provenance": {
-  "date": "2026-12-19T10:32:57.935Z",
-  "gitHead": "6ef5d13a8a6971a0db505d0e9e32911b8e91df7b",
+  "date": "2026-12-20T03:37:32.186Z",
+  "gitHead": "9f0344f111a2ef13a2e28608695a51e8acbc2f8a",
   "gitDirty": [
    " M Signal.js",
-   " M bench/soak/parity.json"
+   " M bench/soak/_mustfail.mjs",
+   " M bench/soak/lanes/registry.mjs",
+   " M bench/soak/nearwrap.mjs",
+   " M bench/soak/parity.json",
+   " M bench/soak/teeth.mjs",
+   " M bench/soak/wraprules.mjs",
+   " M harness/visit-anchors.mjs"
   ],
-  "engineSha256": "636fa1c9b9cf6cb31d60e07414e3d0e65c077b407b0b5c20f3db98f9db6cfc11",
+  "engineSha256": "4f6a61f29029962c6924b0c66127273ff9daf21bf0bb4bb15ad7d2ab5c319450",
   "engineNote": "sha256 of <root>/Signal.js (the tree kernel), equal at launch, at the end and in kernels.tree.files (--write dies otherwise): the engine actually cut, also on a dirty tree",
   "node": "v26.8.2",
   "v8": "14.6.202.34-node.28",
   "cpu": "Apple M4 Pro",
   "host": "MacBook-Pro.local",
   "loadavgBefore": [
-   3.29,
-   2.87,
-   2.54
+   1.67,
+   2.55,
+   3.24
   ],
   "loadavgAfterTimed": null,
   "loadavgAfterTimedNote": "null: untimed run, no timed phase (the imported timed run is throughputRun)",
   "loadavgAfter": [
-   7.29,
-   5.23,
-   4.78
+   6.04,
+   5.02,
+   5.45
   ],
-  "busyNodeBefore": [],
+  "busyNodeBefore": [
+   "37941 100.0 /opt/homebrew/Cellar/node/26.8.2/bin/node",
+   "38137 89.8 /opt/homebrew/Cellar/node/26.8.2/bin/node",
+   "38138 91.4 /opt/homebrew/Cellar/node/26.8.2/bin/node"
+  ],
   "busyNodeRule": "other node processes (not this process or its node launcher chain, e.g. the quiet-lock wrapper) >= 10% CPU at launch, as pid pcpu command; [] = none, null = ps failed",
-  "seconds": 1568,
-  "cutSeconds": 846,
+  "seconds": 1647,
+  "cutSeconds": 920,
   "secondsClock": "wall clock (Date.now), whole seconds: seconds = --write entry to the evidence write (every step; the origin of the \"(N s)\" log stamps); cutSeconds = step 1, the cut (the only timed phase under --timed)",
   "timing": "PENDING (untimed run; throughput decides no gate)",
   "pinnedSha256": {
@@ -431,7 +441,7 @@
    "bench/soak/lanes/owner.mjs": "f8e803e3481e2f5693368862119bb102053287bd74ddd3cba138291637982eb6",
    "bench/soak/lanes/recycle.mjs": "2f7e0d56a3e9e4e6dd94220a0b1af424b08defdc0908a46df39eb197a59aa7b8",
    "bench/soak/lanes/scheduler.mjs": "e03f0fc102fb076d7055493c0795d29eef99a1ddc77a242082a4c243206930b0",
-   "bench/soak/lanes/registry.mjs": "6068dcdd7ec42b120f3a3f76ff8b55a0f55da03c47334d3e2ef770f64a828be7",
+   "bench/soak/lanes/registry.mjs": "b0bf87199d54eb3170617360396e76b1d12ad334d3e5eb962abff0270a8af485",
    "bench/soak/lanes/capacity.mjs": "f94162ff661918b01a0809a1daa762bfcdaeeb167eb0577909e5c378eb2f4f9e",
    "bench/soak/lanes/box.mjs": "348c64fb19a4a68c88a621f48b5de381f5ee66dba519b6743a021257fa56d661",
    "bench/soak/lanes/snapshot.mjs": "8477d53c0e031a0f0b838f3752baa8972d306f5262b119481e88794a48a99609"
@@ -2289,7 +2299,7 @@
    "files": [
     {
      "path": "Signal.js",
-     "sha256": "636fa1c9b9cf6cb31d60e07414e3d0e65c077b407b0b5c20f3db98f9db6cfc11"
+     "sha256": "4f6a61f29029962c6924b0c66127273ff9daf21bf0bb4bb15ad7d2ab5c319450"
     },
     {
      "path": "Watch.js",

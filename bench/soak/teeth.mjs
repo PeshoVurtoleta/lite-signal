@@ -116,9 +116,10 @@ export const CHECKS = deepFreeze({
     // EXPECT_NONE; b165: heads escape-Error) and T-REG-destroyall (opDestroy skips model.destroyAll(), cov-off) head
     // known=none (.handoff/b139-evidence/b2/). b165 GT (PLAN-C-RESET-GATES TASK 3): DIV-F10 fixedIn 1.6.0, so the tree
     // lane is clean (L-REGISTRY / P-REG-TREE, NOT_TEETH) and T-A6 is a tooth: T-REG-F10 (destroy() without its settled
-    // guard) + the six T-RESET-* kernel mutants, each known=none (.handoff/b164-evidence/gates/rows/). P-REG-TREE is the
+    // guard) + the six T-RESET-* kernel mutants, each known=none (.handoff/b164-evidence/gates/rows/; 1.6.2: a seventh,
+    // T-RESET-twice-op2, ruling R-1: one op 2 per node). P-REG-TREE is the
     // revert of T-REG-expectnone / T-REG-F10 / T-RESET-*, P-REGISTRY-TRIGGERLESS of T-REG-destroyall.
-    'lane:REGISTRY': ['T-REG-F10', 'T-REG-expectnone', 'T-REG-destroyall', 'T-RESET-noop', 'T-RESET-nocleanup', 'T-RESET-silent-op2', 'T-RESET-wrap', 'T-RESET-noagg', 'T-RESET-reason'],
+    'lane:REGISTRY': ['T-REG-F10', 'T-REG-expectnone', 'T-REG-destroyall', 'T-RESET-noop', 'T-RESET-nocleanup', 'T-RESET-silent-op2', 'T-RESET-twice-op2', 'T-RESET-wrap', 'T-RESET-noagg', 'T-RESET-reason'],
     // b140 B2b (PLAN-R5 CAPACITY TASK 5): the four T-cap-* tree mutants (b1b mkmut.mjs hunks, CAP_ENV --smoke), each spec
     // known=none; P-CAP-TREE is their pass control / revert.
     'lane:CAPACITY': ['T-cap-node', 'T-cap-link', 'T-cap-ceiling', 'T-cap-residue'],
@@ -156,7 +157,7 @@ export const CHECKS = deepFreeze({
     'oracle:O4': ['L-REV-152', 'T-flushdrop', 'T-owner-cleanup', 'T-SC-dropcall', 'T-SC-wedge'],
     // a future third O5 tooth: rev152 / headpatched NEST also emit O5 link-count (the planned L-REV-AUDIT spec,
     // SPEC-B.md:454); not mapped until its 3/3 calibration lands
-    // b127 B5: T-owner-cascade (disposeOwned never pops a child) reads O5 node-count / link-count / kind-count at rest,
+    // b127 B5: T-owner-cascade (no child is ever popped) reads O5 node-count / link-count / kind-count at rest,
     // 50 / 50 each (b126 B2b census); all three are CHECKS ids now (GAP T-O5-counts shrinks to teardown-residue)
     'oracle:O5': ['T-sever', 'T-owner-cascade'],
     'oracle:O6': ['L-REV-152', 'T-LC-offlive'],
@@ -191,7 +192,7 @@ export const CHECKS = deepFreeze({
     'sig:O7:missed-disconnect': ['T-LC-dropdisc'],
     'sig:O7:stale-off': ['L-LC-preb33', 'T-LC-merge', 'T-LC-iter'],   // T-LC-merge's measured stale-off head (b117 B3a); T-LC-iter's only head (b118 B2)
     'sig:O8:ghost-listener': ['L-REV-HOOK', 'T-A5b'],
-    'sig:O8:mirror-links': ['T-hook-mirror', 'T-RESET-silent-op2'],   // T-RESET-silent-op2: "op-2 count 0 != s0.activeNodes 13 + 2t" (b165 GT)
+    'sig:O8:mirror-links': ['T-hook-mirror', 'T-RESET-silent-op2', 'T-RESET-twice-op2'],   // T-RESET-silent-op2: "op-2 count 0 != s0.activeNodes 13" (b165 GT)
     'sig:OW:cleanup-order': ['T-owner-fifo', 'T-owner-outin'],
     'sig:OW:callback-this': ['T-owner-this'],
     'sig:OW:reset-cleanup': ['T-RESET-nocleanup', 'T-RESET-wrap', 'T-RESET-noagg'],   // D-b163-1 (S3a's SIG; b165 GT its teeth)

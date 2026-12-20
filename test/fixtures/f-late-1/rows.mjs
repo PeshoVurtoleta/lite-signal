@@ -113,7 +113,7 @@ row('Q3-O2', () => {
     return log.join(',');
 });
 
-// Q4 E1: the dispose cleanup writes its own dep, then throws (#56: node stays live).
+// Q4 E1: the dispose cleanup writes its own dep, then throws (R-1: the node is gone all the same).
 row('Q4-E1', () => {
     const r = createRegistry(), s = r.signal(0); let body = 0, kids = 0;
     const d = r.effect(() => { body++; s(); r.effect(() => { kids++; }); r.onCleanup(() => { if (s.peek() === 0) { s.set(1); throw new Error('c'); } }); });
@@ -282,7 +282,7 @@ row('TH', () => {
     s.set(2); const q2 = pend.length; while (pend.length) pend.shift()();
     return 'pend ' + q + ' dispose ' + de + ' | body ' + b1 + ' kids ' + k1 + ' live ' + l1 + ' | after write pend ' + q2 + ' body ' + (body - b0) + ' live ' + live(r);
 }, 'pend 1 dispose none | body 0 kids 0 live 1 | after write pend 0 body 0 live 1');
-// THT: TH, but the cleanup throws after draining (#56: the node stays live); a later write must still reach it
+// THT: TH, but the cleanup throws after draining (R-1: the node is gone all the same); a later write must not reach it
 row('THT', () => {
     const r = createRegistry(), s = r.signal(0), pend = []; let body = 0, n = 0;
     const d = r.effect(() => { body++; s(); r.onCleanup(() => { if (n++ === 0) { while (pend.length) pend.shift()(); throw new Error('cl'); } }); }, { scheduler: (t) => pend.push(t) });
@@ -330,7 +330,7 @@ row('SNAPP', () => {
     let m2 = 'ok'; try { r.snapshot(); } catch (e) { m2 = em2(e); }
     return 'pending ' + m + ' | drained ' + m2;
 });
-// QB: an already-QUEUED effect inside a batch, disposed by a throwing cleanup (#56: stays live, still runs)
+// QB: an already-QUEUED effect inside a batch, disposed by a throwing cleanup (R-1: gone, its queued run is dropped)
 row('QB', () => {
     const r = createRegistry(), s = r.signal(0); let body = 0, n = 0, de = 'none';
     const d = r.effect(() => { body++; s(); r.onCleanup(() => { if (n++ === 0) throw new Error('cl'); }); });
@@ -391,7 +391,7 @@ row('SNAPT', () => {
     return m + ' live ' + live(r);
 });
 // THF / THFT: a cleanup attached with runWithOwner to a scheduler effect whose FIRST run is still pending; the cleanup
-// drains the first-run thunk (THFT: then throws, #56 keeps the node live -- it must still get its first run)
+// drains the first-run thunk (THFT: then throws). The node is dead at entry: no first run any more
 row('THF', () => {
     const r = createRegistry(), s = r.signal(0), pend = []; let body = 0, de = 'none';
     const d = r.effect(() => { body++; s(); }, { scheduler: (t) => pend.push(t) });

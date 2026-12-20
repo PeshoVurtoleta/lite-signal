@@ -45,8 +45,10 @@ const PINNED = process.version === PIN_KEY;
 // 415 -> 443, every other length unchanged. Largest gated body now flushEffects 443 (17 B headroom under 460).
 // F-ERR-1 2026-12-19: re-cut on 704723dc (LEDGER #133, count zeroed first; run .handoff/f-err-133/evidence/r2/recut.log): flushEffects 443 -> 440, every other
 // length unchanged (20 B headroom under 460).
+// 1.6.2 2026-12-20: re-cut on 4f6a61f2 (dispose redesign: `tdFresh = tdOpen` in flushEffects' finally; run of this file): flushEffects 440 -> 448, every
+// other length unchanged (12 B headroom under 460, the cap is unchanged).
 const LENGTHS = {
-    executeEffect: [399], flushEffects: [440], read: [102, 183], markDownstream: [164], batch: [14, 104], peekComputed: [73], pullComputed: [70],
+    executeEffect: [399], flushEffects: [448], read: [102, 183], markDownstream: [164], batch: [14, 104], peekComputed: [73], pullComputed: [70],
     pullMoved: [64], sharedComputedPeek: [36], sharedSignalPeek: [33], effectTail: [39], runCleanupC: [24], runCleanupE: [21], fireRecompute: [13],
     onCleanup: [14, 91], runOwnCleanup: [190], runCleanup: [28], rerunCleanupEffect: [204], rerunCleanupComputed: [207], "read.set": [267],
 };

@@ -1,12 +1,12 @@
 /**
- * L-7 (LEDGER #80, 1.6.1): disposeNode pops a dep link, calls freeLink (user code: onDisconnect, the op-4 listener), then re-reads node.headDep.
- * If that user code disposes the SAME node again (the nested disposal completes, the slot goes back to the pool) and creates a node, the new node
- * takes the slot and the outer walk must not free ITS links. Rule under test: the dep walk stops as soon as node.gen moved.
+ * L-7 and L-6 (LEDGER #80): user code that runs inside the disposal of node N (onDisconnect, the op-4 and op-2 listeners) disposes the SAME node
+ * again and creates a node. If that nested disposal could complete, the new node would take N's slot and the outer walk would free ITS links.
+ * Rule under test since 1.6.2 ("dead at entry"): N is out of service before the first callback, so the nested disposal is a no-op and the slot is
+ * not free before the outer disposal has finished. (1.6.1 let the nested disposal complete and stopped the dep walk when node.gen had moved.)
  *
- * LIVE = ../Signal.js. CONTROL = the same text with the gen test taken out of the walk (anchor count-checked = 1; at the time of writing that
- * text is sha256/8 704723dc). DEAF = the new effect runs once and never again, without an error.
- * A6 is KNOWN and out of scope: the L-6 rows (op-2 listener, LEDGER #80 L-6) are still deaf on LIVE; the #80 unit flips them. The op-2 listener
- * runs before disposeNode reads the node, so the outer call disposes the new effect itself (4 nodes left, not 5).
+ * LIVE = ../Signal.js. CONTROL = the same text without the rule: enterDeath keeps the gen (the handle still fits) and disposeNode tears a dying node
+ * down again (anchors count-checked = 1 each). DEAF = the new effect runs once and never again, without an error.
+ * A6: the two L-6 rows (op-2 listener) were deaf up to 1.6.1 ("1 0 none 4/0": the outer call disposed the new effect itself); now they react.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -14,8 +14,9 @@ import { readFileSync } from "node:fs";
 
 const ENGINE = readFileSync(new URL("../Signal.js", import.meta.url), "utf8");
 const WATCH_LINE = 'export {watch, when, whenAsync} from "./Watch.js";';
-const WALK = "while (node.gen === g && (dLink = node.headDep) !== null) {";
-const OLD_WALK = "while ((dLink = node.headDep) !== null) {";
+const ENTRY = ["        node.flags = 256 /* FLAG_DYING */;\n        node.gen = (node.gen + 1) | 0;", "        node.flags = 256 /* FLAG_DYING */;"];
+const GUARD = ["if (node.flags === 0 || (node.flags === 256 /* FLAG_DYING */ && !resume)) return;", "if (node.flags === 0) return;"];
+const ONCE = ["            if (node.flags !== 256 /* FLAG_DYING */) errs = teardown(node, null);", "            errs = teardown(node, null);"];
 
 function rep(t, from, to) {
     const p = t.split(from);
@@ -23,7 +24,9 @@ function rep(t, from, to) {
     return p[0] + to + p[1];
 }
 const load = (t) => import("data:text/javascript;base64," + Buffer.from(rep(t, WATCH_LINE, ""), "utf8").toString("base64"));
-const LIVE = await load(ENGINE), CONTROL = await load(rep(ENGINE, WALK, OLD_WALK));
+const edit = (t, edits) => edits.reduce((x, [from, to]) => rep(x, from, to), t);
+const REENTER = [ENTRY, GUARD, ONCE];
+const LIVE = await load(ENGINE), CONTROL = await load(edit(ENGINE, REENTER));
 
 const KINDS = ["effect", "computed"], SITES = ["disc", "op4", "cleanup", "kid"], WALK_SITES = ["disc", "op4"];
 const FRESH = ["effect", "computed+reader", "effect-2-deps"], NESTED = ["again", "once"];
@@ -73,7 +76,7 @@ for (const k of KINDS) for (const s of SITES) for (const f of FRESH) for (const 
 const isWalkRow = ([, s, , n]) => n === "again" && WALK_SITES.includes(s);
 // "<what the new effect saw> <error> <activeNodes>/<activeLinks>": the 4 signals + the new node(s); deaf = the write of 1 and 2 not seen, the links gone
 const RIGHT = { "effect": "0,1,2 none 5/1", "computed+reader": "0,1,2 none 6/2", "effect-2-deps": "0,1,2 none 5/2" };
-const DEAF = { "effect": "0 none 5/0", "computed+reader": "0 none 6/1", "effect-2-deps": "0 none 5/0" };
+const DEAF = { "effect": "0 none 5/0", "computed+reader": "0 none 6/0", "effect-2-deps": "0 none 5/0" };
 const caseA1 = (K, c) => {
     const r = K.createRegistry(), w = world(r, ...c);
     write(w, 1); write(w, 2);
@@ -82,8 +85,9 @@ const caseA1 = (K, c) => {
 
 const OUTER = ["dispose(N)", "N()", "owner", "owner re-run"], INNER = ["dispose(N)", "N()", "dispose(owner)"];
 const PAIRS = []; for (const o of OUTER) for (const i of INNER) PAIRS.push([o, i]);
-const A2_DEAF = ["dispose(N) + dispose(N)", "dispose(N) + N()", "N() + dispose(N)", "owner + dispose(N)", "owner + N()",
-    "owner re-run + dispose(N)", "owner re-run + N()"];
+// "owner + dispose(N)" and "owner + N()" are not deaf on this control (they were on 1.6.1's): the nested walk climbs to the owner and frees it last,
+// so the new effect takes the owner's slot, which the outer walk leaves alone (it is no longer dying).
+const A2_DEAF = ["dispose(N) + dispose(N)", "dispose(N) + N()", "N() + dispose(N)", "owner re-run + dispose(N)", "owner re-run + N()"];
 const caseA2 = (K, [outer, inner]) => {
     const r = K.createRegistry(), a = r.signal(0), q = r.signal(0), t = r.signal(0), saw = [];
     let on = false, N = null, err = "none";
@@ -151,7 +155,7 @@ describe("L-7 A2: which pairs of outer and nested disposal trigger it", () => {
             assert.equal(caseA2(CONTROL, [o, i]), deaf ? a2Deaf(o, i) : a2Right(o, i));
         });
     }
-    it("A2 census: 12 pairs, exactly the 7 named are deaf on the control", () => {
+    it("A2 census: 12 pairs, exactly the 5 named are deaf on the control", () => {
         assert.equal(PAIRS.length, 12);
         assert.deepEqual(PAIRS.filter((p) => caseA2(CONTROL, p).startsWith("0 ")).map((p) => p.join(" + ")), A2_DEAF);
     });
@@ -174,20 +178,21 @@ describe("L-7 A3-A6", () => {
         });
     }
     for (const k of KINDS) {
-        it("A6 [KNOWN, LEDGER #80 L-6, out of scope] " + k + " / op-2 listener: the new effect is still deaf, the outer call disposes it (live == control)", () => {
-            assert.equal(caseA6(LIVE, k), "1 0 none 4/0");
-            assert.equal(caseA6(CONTROL, k), "1 0 none 4/0");
+        it("A6 [LEDGER #80 L-6] " + k + " / op-2 listener: live reacts (1.6.1: deaf, 1 0 none 4/0), [RED reference] control is deaf", () => {
+            assert.equal(caseA6(LIVE, k), "1 0,1,2 none 5/1");
+            assert.equal(caseA6(CONTROL, k), "1 0 none 5/0");
         });
     }
 });
 
-// A8: the test is an equality on an int32 that every disposal bumps: a slot used before (g not 0), a slot taken twice in the callback (gen + 2), the wrap
+// A8: stale handles are told apart by an int32 that every disposal bumps twice (at entry and at the end): a slot used before, a slot taken twice in
+// the callback, the wrap at each of the two bumps
 describe("L-7 A8: any gen, also across the int32 wrap", () => {
-    for (const g0 of ["0", "1", "0x7fffffff", "-1"]) for (const [k, s] of WALK_PAIRS) for (const f of ["effect", "slot-twice"]) {
+    for (const g0 of ["0", "1", "0x7ffffffe", "0x7fffffff", "-2", "-1"]) for (const [k, s] of WALK_PAIRS) for (const f of ["effect", "slot-twice"]) {
         it("A8 gen " + g0 + " / " + k + " / " + s + " / " + f + ": live reacts, [RED reference] control is deaf", async () => {
             const at = (t) => load(rep(t, "this.gen = 0;", "this.gen = " + g0 + ";"));
             assert.equal(caseA1(await at(ENGINE), [k, s, f, "again"]), "0,1,2 none 5/1");
-            assert.equal(caseA1(await at(rep(ENGINE, WALK, OLD_WALK)), [k, s, f, "again"]), "0 none 5/0");
+            assert.equal(caseA1(await at(edit(ENGINE, REENTER)), [k, s, f, "again"]), "0 none 5/0");
         });
     }
 });
@@ -196,17 +201,19 @@ describe("L-7 A8: any gen, also across the int32 wrap", () => {
 const ROWS = {
     "A1-again": (K) => CASES.filter(isWalkRow).map((c) => caseA1(K, c)), "A1-other": (K) => CASES.filter((c) => !isWalkRow(c)).map((c) => caseA1(K, c)),
     A2: (K) => PAIRS.map((p) => caseA2(K, p)), A3: rowA3, A4: (K) => WALK_PAIRS.map((p) => caseA4(K, ...p)),
-    A5: (K) => WALK_PAIRS.map((p) => caseA5(K, ...p, "nothing") + caseA5(K, ...p, "signal"))
+    A5: (K) => WALK_PAIRS.map((p) => caseA5(K, ...p, "nothing") + caseA5(K, ...p, "signal")), A6: (K) => KINDS.map((k) => caseA6(K, k))
 };
+// The two guards cover each other: the stale gen turns dispose(N) away at the API, the dying test in disposeNode turns away what gets past it. Either one
+// alone keeps every row; only without both does the bug come back. (A handle that still fits is red in test/144, mutant NOGENENTRY.)
 const MUTANTS = {
-    "GEN-TEST-REMOVED (= control)": [OLD_WALK, "A1-again A2 A4"],
-    "GEN-TEST-INVERTED (node.gen !== g)": [WALK.replace("===", "!=="), "A1-again A1-other A2 A3 A4 A5"],
-    "GEN-TEST-ONCE (evaluated before the loop only)": ["const same = node.gen === g; while (same && (dLink = node.headDep) !== null) {", "A1-again A2 A4"]
+    "REENTER (= control, both guards gone)": [REENTER, "A1-again A2 A4 A6"],
+    "NO-ENTRY-GEN (the handle still fits)": [[ENTRY], ""],
+    "NO-DYING-GUARD (disposeNode tears a dying node down again)": [[GUARD, ONCE], ""]
 };
 describe("L-7 A7 mutants", () => {
-    for (const [name, [walk, want]] of Object.entries(MUTANTS)) {
-        it(name + ": caught by " + want, async () => {
-            const M = await load(rep(ENGINE, WALK, walk));
+    for (const [name, [edits, want]] of Object.entries(MUTANTS)) {
+        it(name + ": caught by " + (want || "no row, the other guard holds"), async () => {
+            const M = await load(edit(ENGINE, edits));
             const data = (K, k) => { try { return JSON.stringify(ROWS[k](K)); } catch (e) { return msg(e); } };   // a mutant may throw outside a row's own catch
             const live = Object.keys(ROWS).map((k) => data(LIVE, k));
             assert.ok(live.every((x) => x[0] === "["), "every row returns data on LIVE");

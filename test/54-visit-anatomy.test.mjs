@@ -41,10 +41,10 @@ const esc = (s) => s.replace(/\r/g, "\\r").replace(/\n/g, "\\n");
 const label = (a) => `"${esc(a.slice(0, 48))}..."`;
 const caught = (src) => { try { instrument(src); } catch (e) { return e; } return null; };
 
-test("exports: MODULE_REF + 14 EDITS + 12 NAMES; NAMES / I / IDX agree", () => {
+test("exports: MODULE_REF + 15 EDITS + 12 NAMES; NAMES / I / IDX agree", () => {
     assert.deepEqual(Object.keys(A).sort(), ["EDITS", "I", "IDX", "MODULE_REF", "NAMES", "instrument"]);
     assert.ok(MODULE_REF instanceof RegExp);
-    assert.equal(EDITS.length, 14);
+    assert.equal(EDITS.length, 15);   // 1.6.2: 14 -> 15, teardown's dep-link loop counts linkFree too
     assert.equal(NAMES.length, 12);
     for (let i = 0; i < NAMES.length; i++) { assert.equal(I[NAMES[i]], i); assert.equal(IDX[i], NAMES[i]); }
 });
@@ -87,7 +87,7 @@ test("double-instrument and any __VC refused; purity (same in -> same out, input
     assert.equal(instrument(LIVE), once);
 });
 
-test("instrument(''): 14 drift lines, each ONE line, each 'found 0x, expected Nx'", () => {
+test("instrument(''): 15 drift lines, each ONE line, each 'found 0x, expected Nx'", () => {
     const e = caught("");
     assert.ok(e && Array.isArray(e.drift));
     assert.deepEqual(e.drift, EDITS.map(([a, , n]) => `${label(a)} found 0x, expected ${n}x`));

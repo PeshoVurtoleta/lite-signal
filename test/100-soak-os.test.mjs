@@ -524,8 +524,8 @@ async function loadMutant(name) {
     const n = LIVE_SRC.split(from).length - 1;
     assert.equal(n, 1, name + ': patch site must match exactly once, got ' + n);
     const src = LIVE_SRC.replace(from, () => to);
-    // A0 kernels re-cut on Signal.js 636fa1c9 (1.6.1 banner re-pin: 28c9a628 -> 636fa1c9) (== test/45 SNAP_ROWS shas,
-    // .handoff/rel161/evidence/recut.log); the older 1.6.1 cuts are A0/kernels-28c9a628/ (F-LATE-2), -226df6be/ (L-7),
+    // A0 kernels re-cut on Signal.js 4f6a61f2 (1.6.2 dispose redesign) (== test/45 SNAP_ROWS shas, .handoff/redesign-tests/evidence/a0/head);
+    // the 636fa1c9 cut (1.6.1 release) is A0/kernels-636fa1c9/; the older 1.6.1 cuts are A0/kernels-28c9a628/ (F-LATE-2), -226df6be/ (L-7),
     // -704723dc/ (F-ERR-1), -04a4fde3/ (F-LATE-1) and -cb17aa7c/ (F-GL-1, LEDGER #93); the 1ba7a831 cut (r1 var / FLAG re-pin, 1.6.1 B-P1,
     // .handoff/r1-var-flag/p/pins/a0-recut.log) is A0/kernels-1ba7a831/; the 29ce87f7 cut (b260 1.6.0 banner re-pin: a7202c9b -> 29ce87f7 (Signal.js line 2
     // v1.5.2 -> v1.6.0, same byte length)) is A0/kernels-29ce87f7/; the a7202c9b cut (b243 XA1 pin recut, XA1 B1 cold-path fixLog / trim fix)

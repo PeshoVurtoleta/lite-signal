@@ -26,11 +26,12 @@
  *       Owns the ReactiveLink pool and the dep/sub doubly-linked lists.
  *       INVARIANT: never touches `owner`/`firstOwned`. Pure edge mechanics.
  *
- *   L2  OWNERSHIP / LIFECYCLE   createNode, disposeNode, runCleanup (+ runCleanupE / runCleanupC)
+ *   L2  OWNERSHIP / LIFECYCLE   createNode, disposeNode (enterDeath + teardown), runCleanup (+ runCleanupE / runCleanupC)
  *       Owns the owner tree and node death + user cleanup.
- *       INVARIANT: never touches the `activeObserverCurrentDep` cursor.
- *       Sanctioned downward edge -> L1: disposeNode walks a dying node's own
- *       dep/sub lists and calls freeLink to extract it from the graph.
+ *       INVARIANT: touches the `activeObserverCurrentDep` cursor only through
+ *       L1's dropCursors / repairCursor.
+ *       Sanctioned downward edge -> L1: teardown takes a dying node's own dep / sub
+ *       links out of the graph and returns them to the link pool (freeLink's steps, inline).
  *
  *   L3  PROPAGATION / EXECUTION   markDownstream, flushEffects, executeEffect, pullComputed
  *       The engine. markDownstream is itself owner-free and cursor-free
@@ -42,9 +43,9 @@
  *
  *   API  signal, computed, effect, dispose, batch, untrack, onCleanup, stats, destroy, reset
  *
- *   The only cross-layer edges are L3->runCleanup(E|C) and L2->freeLink. The graph of
- *   dependencies is acyclic; nothing in L1 reaches up, nothing in L2 touches
- *   the cursor, and the engine is the single place the two subsystems meet.
+ *   The only cross-layer edges are L3->runCleanup(E|C) and L2->L1 (teardown's link
+ *   removal and the two cursor helpers). The graph of dependencies is acyclic, and
+ *   the engine is the single place the two subsystems meet.
  *
  * -- OWNER vs OBSERVER --
  *   `currentObserver` = the node whose READS establish dependencies (tracking).
@@ -60,12 +61,12 @@
  *   TRACKING INVARIANT (LEDGER #30): tracking is on iff `currentObserver !== null`.
  *   There is no separate `isTrackingDeps` flag -- it was folded into the observer
  *   pointer (they were always set and cleared together). To suppress tracking,
- *   untrack / subscribe callbacks / fireConnect|Disconnect / runCleanup NULL the
+ *   untrack / subscribe callbacks / fireConnect|Disconnect / cleanups NULL the
  *   observer for the window and restore it after. The restore is gen-safe: if the
- *   suppressed body disposed the very observer it ran under (self-dispose bumps
- *   node.gen and disposeNode already nulls currentObserver), the observer is NOT
- *   put back -- restore is `(po !== null && po.gen === pg) ? po : null`, mirroring
- *   disposeNode's own self-dispose guard so a recycled slot is never re-entered.
+ *   suppressed body disposed the very observer it ran under (enterDeath bumps
+ *   node.gen and nulls currentObserver at the start of the disposal), the observer is
+ *   NOT put back -- restore is `(po !== null && po.gen === pg) ? po : null`, so a dying
+ *   node or a recycled slot is never re-entered.
  *
  * -- WRITE DURING AN EVALUATION (F-b33-1) --
  *   A write made while some body is mid-run (cursorDepth !== 0, untrack included)
@@ -79,7 +80,7 @@
  *   observer), so it is absorbed as that reader's self-write: not flagged, that
  *   run keeps the value it read. A write made before a body's first read -- by
  *   its own cleanups or its owned children's (runCleanup) -- is seen, not stale:
- *   disposeOwned / runOwnCleanup clear the node's own flag (gen-guarded). After
+ *   cascadeOwned / runOwnCleanup clear the node's own flag (gen-guarded). After
  *   its run a stale effect is re-queued with evalVersion 0 (requeueStaleEffect)
  *   and runs again in the same flush; a stale computed is re-pulled in the same
  *   read (computedRunTail).
@@ -116,6 +117,8 @@ const FLAG_BOX = 1 << 7;   // bits 0-6 are taken (1 << 6 = FLAG_STALE_READ)
 // call site, no OR. createNode stores flags wholesale, so the box bit rides the existing write.
 const FLAG_SIGNAL_BOX = FLAG_SIGNAL | FLAG_BOX;
 const FLAG_COMPUTED_BOX = FLAG_COMPUTED | FLAG_BOX;
+// 1.6.2: bit 8 (256) is FLAG_DYING, written as a literal at every use. It is the node's ONLY flag from the start
+// of its disposal (enterDeath) to the end (teardown's epilogue, flags 0); the old flags wait in revertEpoch.
 // ARG-E2 (F1, D-b183-1): an S1 cleanup error not yet delivered to a read. rerunCleanupComputed
 // stores it in a computed's value slot (with FLAG_HAS_ERROR) when a write reached the node while
 // its cleanups ran; throwComputedError unwraps it on the first read that throws. Module scope, so a
@@ -141,7 +144,8 @@ const REHYDRATE = new WeakMap();
  */
 class ReactiveNode {
     constructor() {
-        /** Bitmask: FLAG_SIGNAL | FLAG_COMPUTED | FLAG_EFFECT | FLAG_QUEUED | FLAG_COMPUTING | FLAG_HAS_ERROR */
+        /** Bitmask: FLAG_SIGNAL | FLAG_COMPUTED | FLAG_EFFECT | FLAG_QUEUED | FLAG_COMPUTING | FLAG_HAS_ERROR |
+         *  FLAG_STALE_READ | FLAG_BOX; or exactly 256 (FLAG_DYING) while the node is being disposed; 0 = free slot. */
         this.flags = 0;
         /** Current value (signal, computed) or error (when FLAG_HAS_ERROR is set). */
         this.value = undefined;
@@ -163,6 +167,7 @@ class ReactiveNode {
         this.evalVersion = 0;
         /** Last globalVersion at which this node was marked dirty (de-duplicates traversal). */
         this.markEpoch = 0;
+        // 1.6.2: a disposal bumps it twice, at its start (enterDeath) and at its end.
         /** Recycle generation: bumped on dispose, used to invalidate stale scheduler closures and disposer handles. */
         this.gen = 0;
         /** Stable per-allocation id for introspection/devtools (1.1.5). Reassigned on each allocate-from-pool. */
@@ -172,7 +177,8 @@ class ReactiveNode {
         this.preBatchValue = undefined;
         /** Captured version at first .set() inside the current batch. */
         this.preBatchVersion = 0;
-        /** batchEpoch that owns the capture; 0 = no capture. */
+        /** batchEpoch that owns the capture; 0 = no capture. While the node is dying (flags 256) it holds the
+         *  node's old flags instead, plus bit 512 = own cleanups started and bit 1024 = op 2 announced. */
         this.revertEpoch = 0;
         /** FIX-R (A3, F5; D-AUD-3): globalVersion at the capture (the name predates D-AUD-3); revertBlocked
          *  compares each subscriber's evalVersion against it. An int32 like version / evalVersion: past 2^30
@@ -196,7 +202,7 @@ class ReactiveNode {
         this.nextOwned = null;
         this.firstOwned = null;
 
-        // Pool free-list pointer.
+        // Pool free-list pointer. Also chains the pinned, scope-pinned and cut-teardown (dyingHead) lists.
         this.nextFree = null;
         // 1.3.0: Intrusive mark-stack pointer. markDownstream chains visited
         // nodes through this field instead of an external array, eliminating the
@@ -768,7 +774,7 @@ export function createRegistry(config) {
     // adds its disposals to totalDisposals: C-RESET D-1). Three integer
     // bumps at existing chokepoints -- no new node fields, no hot-path cost.
     var statTotalAllocations = 0;   // bumped on every createNode (pool pop OR fresh build)
-    var statTotalDisposals = 0;     // bumped on every disposeNode
+    var statTotalDisposals = 0;     // bumped at the end of every node's teardown
     var statPoolGrowths = 0;        // bumped when a node/link chunk pushes capacity past its ledger
 
     const effectQueueA = [];
@@ -817,7 +823,7 @@ export function createRegistry(config) {
     var pinnedHead = null;
     // D-b183-3 (Q-E1-1): the owners of the runWithOwner scopes open right now, innermost last. Such an
     // owner is usually idle, so without a pin its slot goes to the free list at dispose and a frame
-    // that saved it restores a recycled node. disposeNode pins it (scopeOwned -> scopePinHead, SG2);
+    // that saved it restores a recycled node. teardown pins it (scopeOwned -> scopePinHead, SG2);
     // unpinScope releases it when the last scope owning it closes, releasePinned only at scopeDepth === 0. Pushed and popped only by runWithOwner; each slot is nulled on pop.
     // Smi (bounded by the JS stack).
     const scopeOwners = [];
@@ -844,7 +850,7 @@ export function createRegistry(config) {
         const sg = source.gen, tg = target.gen;
         currentObserver = null;
         let threw = false, err0 = undefined, errs = null;
-        // A dispose of `source` inside a callback ends the walk (disposeNode dropped its entry).
+        // A dispose of `source` inside a callback ends the walk (its gen moved).
         for (let r = e.head; r !== null && source.gen === sg; r = r.next) {
             if (!r.live || r.phase !== 0 || source.headSub === null) continue;
             r.phase = 1;
@@ -893,14 +899,14 @@ export function createRegistry(config) {
         }
     }
     // LEDGER #40: the node object is pooled, so its lifecycleMap entry would outlive the handle
-    // and hand its hooks to the slot's next resident. Cold: disposeNode / destroy call it only
+    // and hand its hooks to the slot's next resident. Cold: teardown / destroy call it only
     // while some registration is live (lifecycleCount !== 0).
     function dropLifecycleHooks(node) {
         const e = lifecycleMap.get(node);
         if (e === undefined) return;
         // A5a (F-a): kill every reg, so an off handle the user keeps (never called) does not
         // retain its callbacks -- or, through reg.next, a later reg's -- once the node is gone.
-        // next / prev stay: a fire walking this list stops on its gen check (the caller bumps
+        // next / prev stay: a fire walking this list stops on its gen check (both callers bump
         // node.gen right after this call), and the dead shells they reach hold no callbacks.
         for (let r = e.head; r !== null; r = r.next) {
             r.onConnect = undefined;
@@ -985,9 +991,10 @@ export function createRegistry(config) {
 
     function allocateLink(source, target) {
         // Eligibility gate (restored from 1.1.5): an observer disposed mid-run (self-dispose, or
-        // an outer observer torn down while suspended) has flags cleared to 0. Linking would splice
-        // a dead, pool-bound node back into source's subscriber list -- a phantom edge. Cold path only.
-        if (target.flags === 0) return null;
+        // an outer observer torn down while suspended) has no kind bit left: flags 0, or 256
+        // (FLAG_DYING) while its teardown is open or was cut short. Linking would splice a dead,
+        // pool-bound node back into source's subscriber list -- a phantom edge. Cold path only.
+        if ((target.flags & 3 /* FLAG_COMPUTED | FLAG_EFFECT */) === 0) return null;
 
         // SEVER-FIRST (A1.3): the walk is severTail's list-consistent one. A lifecycle
         // callback inside it may dispose `target` or `source`, and may recycle the slot
@@ -1075,10 +1082,10 @@ export function createRegistry(config) {
 
     /** Return a link to the free pool and unlink it from the source's sub list. @private */
     function freeLink(link, target, source) {
-        // Every caller (allocateLink sever, severTail, disposeNode dep-walk) passes a
-        // LIVE link: `source === link.source`, `target === link.target`. The 1.3.x
+        // The only caller, severTail, passes a LIVE link: `source === link.source`,
+        // `target === link.target` (teardown unlinks a dying node's links itself). The 1.3.x
         // `link.source !== null ? ... : -1` guards existed only to survive a cursor
-        // dangling at an already-freed link -- a state disposeNode's CURSOR REPAIR now
+        // dangling at an already-freed link -- a state teardown's CURSOR REPAIR now
         // makes unreachable. Reading the params directly is equivalent and branch-free.
         const pSub = link.prevSub;
         const nSub = link.nextSub;
@@ -1153,7 +1160,7 @@ export function createRegistry(config) {
      * caller's savedGen (a per-slot int32 that reaches 2^30 and more on a churned slot, so it
      * would box as an argument) never crosses the call.
      * The COMPUTING clear keeps the frames' gen guard: a node disposed during the walk was
-     * COMPUTING, so disposeNode pinned its slot with flags 0, and a pin is released at its own frame / cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open
+     * COMPUTING, so teardown pinned its slot with flags 0, and a pin is released at its own frame / cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open
      * (F15 as amended by F-b224-1); this frame's own release (R7a, below) runs after the guard.
      * The guard keeps "no write to a slot whose gen moved" literal, on a cold path.
      * R7a (F-b224-1): a walk that disposed the node and then threw skips the callers' releases
@@ -1229,149 +1236,264 @@ export function createRegistry(config) {
 
     // === L2 * OWNERSHIP / LIFECYCLE ===============================
     // Owns the owner tree, node death, and user cleanup.
-    // INVARIANT -- must never touch the activeObserverCurrentDep cursor.
-    // Sanctioned downward edge -> L1: disposeNode calls freeLink to extract a
-    // dying node from the graph.
+    // INVARIANT -- must touch the activeObserverCurrentDep cursor only through L1's
+    // dropCursors / repairCursor.
+    // Sanctioned downward edge -> L1: teardown unlinks a dying node's dep / sub links
+    // and returns them to the link pool (freeLink's steps, inline).
 
     // --- LIFECYCLE & OWNERSHIP ---------------------------------------
 
+    /**
+     * Dispose `node` and everything it owns (entry of the public dispose paths, disposeGuarded).
+     * A throwing cleanup or listener does not stop it (1.6.2, replaces LEDGER #56): no node of the
+     * tree stays alive, and what they threw is thrown at the end (teardownError). Only a stack
+     * overflow in the walk itself can cut it short (dyingHead); with no teardown open in this
+     * registry, the call also resumes every one that was. A free node is a no-op, and so is a
+     * dying one: the open walk finishes it.
+     * @private
+     */
     function disposeNode(node) {
-        if (mutationHook !== null) mutationHook(2, node.id, node.flags | 0);
-        if (node.flags === 0) return;
-
-        // RACE WITH ACTIVE TRACKING: an effect/computed may call dispose on
-        // itself from inside its own body (#141), or from any frame nested
-        // inside its own (F15). Once we tear the node down its dep-list,
-        // FLAG_COMPUTING, and cursors become stale immediately -- any read()
-        // that runs in the REST of the body would otherwise try to hang a fresh
-        // link off a freed slot. Drop every cursor (live or saved) into its
-        // list, null the tracking state now so subsequent reads in this call
-        // stack become no-ops, and let executeEffect / pullComputed skip their
-        // finally-block bookkeeping via the gen-snapshot guard there. A cursor
-        // into this node's list exists only while it has a frame, and it is
-        // COMPUTING throughout that frame, so the flag gates the scan exactly.
-        if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) dropCursors(node);
-        if (currentObserver === node) {
-            currentObserver = null;
+        const resume = dyingHead !== null && tdWalks === 0;
+        if (node.flags === 0 || (node.flags === 256 /* FLAG_DYING */ && !resume)) return;
+        // Open a teardown (also in cascadeOwned and resetRounds): the outermost one of this registry records
+        // nodeSeq; the first one of an operation, in any registry, charges the shared budget (see tdOpen).
+        if (tdWalks === 0) {
+            tdSeq = nodeSeq;
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
         }
-        if (currentOwner === node) {
-            currentOwner = null;
+        tdWalks++;
+        tdOpen++;
+        let errs = null;
+        try {
+            if (node.flags !== 256 /* FLAG_DYING */) errs = teardown(node, null);
+            if (resume) {
+                try { errs = finishDying(errs); } catch (e) {   // overflow at its entry
+                    if (errs === null) errs = [e]; else errs[errs.length] = e;
+                }
+            }
+        } finally {
+            tdOpen--;
+            if (--tdWalks === 0) tdBudget -= (nodeSeq - tdSeq) | 0;   // the next walk of the same operation gets the rest
         }
+        if (errs !== null) throw teardownError(errs);
+    }
 
-        // O(1) detach from parent to avoid modifying list during parent iteration
-        if (node.owner !== null) {
-            if (node.prevOwned !== null) node.prevOwned.nextOwned = node.nextOwned;
-            else node.owner.firstOwned = node.nextOwned;
-            if (node.nextOwned !== null) node.nextOwned.prevOwned = node.prevOwned;
-            node.owner = null;
-            node.prevOwned = null;
-            node.nextOwned = null;
-        }
-
-        // RE-ENTRANCY (A1.7, S8): runCleanup and the dLink walk run user code (cleanups,
-        // op-4 hook, onDisconnect) that may dispose THIS node again. The inner call then
-        // completes the disposal (gen bump, free-list push); the outer call must stop, or
-        // it pushes the node onto the free list twice.
-        const g = node.gen;
-        if (node.firstOwned !== null) disposeOwned(node);   // F-b224-1: runCleanup's two tests; the own cleanup is gen-tested
-        if (node.gen === g && node.cleanupFn !== undefined) runOwnCleanup(node);   // no cleanup on a slot an owned child's cleanup disposed
-        if (node.gen !== g) return;
-
-        // CROSS-EDGE L2->L1: extract this node's own edges from the graph.
-        // Pop from the front (A1.4, F8): each link leaves the dep list BEFORE freeLink
-        // runs user code, and the list is re-read after every callback, so a callback
-        // that disposes a later dep's source never leaves this walk on a freed link.
-        let left = walkDebt + 2 * (100000 + linkPool.length), dLink;   // F-LATE-2 guard, see throwWalkCycle
-        while (node.gen === g && (dLink = node.headDep) !== null) {
-            if ((left -= 2) < walkDebt) throwWalkCycle();
-            node.headDep = dLink.nextDep;
-            if (dLink.nextDep !== null) dLink.nextDep.prevDep = null; else node.tailDep = null;
-            freeLink(dLink, node, dLink.source);
-        }
-        if (node.gen !== g) return;
-
-        let sLink = node.headSub;
-        while (sLink !== null) {
-            const target = sLink.target;
-            const next = sLink.nextSub;
-
-            const pDep = sLink.prevDep;
-            const nDep = sLink.nextDep;
-            if (pDep !== null) pDep.nextDep = nDep; else target.headDep = nDep;
-            if (nDep !== null) nDep.prevDep = pDep; else target.tailDep = pDep;
-
-            // CURSOR REPAIR (1.4.0; every frame since A1.2): `target` may be an observer
-            // that is MID-RUN with its re-tracking cursor parked on this very link -- it
-            // linked `source` on the previous run, has not reached that read yet on this
-            // one, and `source` is disposed from its body or from any frame nested inside
-            // it (F15: the cursor is then SAVED by its frame; fixCursor applies the logged
-            // entry at the saving frame's restore). Splicing the link out and handing it to the
-            // free list would leave that cursor dangling
-            // at a freed slot: severTail would then read a nulled prevDep, wipe
-            // target.headDep (orphaning every surviving dep), and double-free the link --
-            // freeLink null-derefs on `source.headSub`. Advance the cursor to the next
-            // surviving dep instead. Only a COMPUTING target has a frame, so only it can
-            // hold a cursor. Disposal path only; no steady-state cost.
-            if ((target.flags & 8 /* FLAG_COMPUTING */) !== 0) repairCursor(sLink, nDep);
-
-            sLink.source = null;
-            sLink.target = null;
-            sLink.prevDep = null;
-            sLink.nextDep = null;
-            sLink.prevSub = null;
-            sLink.nextSub = null;
-            sLink.nextFree = freeLinkHead;
-            freeLinkHead = sLink;
-            activeLinks = (activeLinks - 1) | 0;
-
-            sLink = next;
-        }
-
-        const f = node.flags;   // read here, not at entry: one value less across the owner recursion
-        node.computeFn = undefined;
-        node.cleanupFn = undefined;
-        node.scheduler = undefined;
-        node.schedulerThunk = undefined;  // drop closure; recycle rebuilds it
-        node.value = undefined;
-        node.equals = undefined;
-        node.flags = 0;
-        node.headDep = null;
-        node.tailDep = null;
-        node.headSub = null;
-        node.tailSub = null;
-        node.revertEpoch = 0;
-        node.preBatchValue = undefined;
-        node.preBatchVersion = 0;
-        node.preBatchEvals = 0;   // FIX-R (A3, F5)
-        node.nextMark = null;   // 1.3.0: defensive -- disposal during a sweep shouldn't happen, but ensures clean state
-
-        // LEDGER #40: drop observeObservers hooks before the slot is pooled (else the next resident
-        // inherits them); before the gen bump, so hooks user code registered during teardown go too.
-        if (lifecycleCount !== 0) dropLifecycleHooks(node);
-        node.gen = (node.gen + 1) | 0;
+    /**
+     * DEAD AT ENTRY (1.6.2): take `node` out of service before any user code of its disposal runs.
+     * The gen bump makes every handle stale; without its kind, QUEUED and COMPUTING bits no write
+     * queues it, no read runs it and allocateLink refuses it. FLAG_DYING is non-zero, so createNode,
+     * onCleanup and getOwner still accept the node as an owner: what it adopts now dies with it.
+     * The old flags are parked in revertEpoch (the write paths read that field only behind a gen check).
+     *
+     * An effect / computed may dispose itself from inside its own body (#141), or from any frame
+     * nested inside its own (F15). The cursors into its dep list are dropped and the tracking state
+     * nulled, so the REST of that body links nothing; the frames skip their epilogue bookkeeping on
+     * their gen snapshots. A cursor into the list exists only while the node has a frame, and it is
+     * COMPUTING throughout that frame, so the flag gates the scan exactly. dropCursors goes first:
+     * a stack overflow there leaves the node live.
+     * @private
+     */
+    function enterDeath(node) {
+        const f = node.flags;
+        if ((f & 8 /* FLAG_COMPUTING */) !== 0) dropCursors(node);
+        if (currentObserver === node) currentObserver = null;
+        if (currentOwner === node) currentOwner = null;
         if (node === flushCur) flushCur = null;   // R0c (F-b224-1): the running flush entry's catch then leaves this slot's QUEUED alone
-        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {
-            node.nextFree = pinnedHead;   // A1.8 / F15: running -> pinned; a pin is released at its own frame / cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open
-            pinnedHead = node;
-        } else if (scopeDepth !== 0 && scopeOwned(node)) {
-            node.nextFree = scopePinHead;   // D-b183-3 / SG2: a scope's owner -> scope-pinned; released when its last scope closes
-            scopePinHead = node;
-        } else {
-            node.nextFree = freeNodeHead;
-            freeNodeHead = node;
+        node.revertEpoch = f;
+        node.flags = 256 /* FLAG_DYING */;
+        node.gen = (node.gen + 1) | 0;
+        dyingCount++;
+    }
+
+    /**
+     * Tear down `n` and everything it owns, without recursion: a child is popped from its owner's
+     * list and entered, and keeps its `owner` pointer as the way back up. Order: op 2 pre-order,
+     * children newest first, own cleanups, dep links (op 4, onDisconnect), sub links. Every phase
+     * completes whatever the callbacks throw; their errors go into `errs` in throw order (null = none
+     * so far), which is returned. One exception: on one edge an onDisconnect error replaces the op-4
+     * listener's (fireOp4, LEDGER #46).
+     *
+     * RE-ENTRANCY (A1.7, S8): a callback may dispose any node. One this walk already entered is dying,
+     * so that is a no-op; a waiting one unlinks itself from its owner's list. Every list is popped from
+     * the front and re-read after each callback (A1.4 / F8, A1.10 / S4), so the walk never stands on a
+     * freed link or node.
+     *
+     * The state of the walk is in the nodes (the owner pointer, bits 512 / 1024 of revertEpoch). A stack
+     * overflow in the walk itself, at a call or a loop back-edge, parks the current node on dyingHead;
+     * finishDying resumes it there.
+     *
+     * Limit: x = the nodes created since the outermost open teardown of this registry began. Once x is
+     * past tdBudget, a node born in that window is freed without its cleanups, and so is all it owns
+     * (`mute` = the top of that subtree), with a CycleError (tripError). 500000 nodes later such nodes
+     * also go without op 2, op 4 and onDisconnect: from there on events no longer pair (LEDGER #46), but
+     * only callbacks of older nodes still run. At x <= 1000 nothing is stripped: a small disposal does
+     * not pay for another one's runaway.
+     * @private
+     */
+    function teardown(n, errs) {
+        let mute = null;
+        if (n.flags !== 256 /* FLAG_DYING */) {   // else: resumed by finishDying
+            enterDeath(n);
+            const o = n.owner;
+            if (o !== null) {   // O(1) detach from the owner's list
+                if (n.prevOwned !== null) n.prevOwned.nextOwned = n.nextOwned;
+                else o.firstOwned = n.nextOwned;
+                if (n.nextOwned !== null) n.nextOwned.prevOwned = n.prevOwned;
+                n.owner = null;
+                n.prevOwned = null;
+                n.nextOwned = null;
+            }
+            const x = (nodeSeq - tdSeq) | 0;
+            if (x > 1000 && ((n.id - tdSeq) | 0) >= 0 && ((tdBudget - x) | 0) < 0) mute = n;
         }
-        activeNodes = (activeNodes - 1) | 0;
-        // Live per-kind count: decrement here -- the single chokepoint every teardown
-        // path funnels through (owner cascade at the firstOwned loop, the effect
-        // disposer, and dispose(api)). Keyed off `f`, read after the walks
-        // (the kind bits never change while a node lives); the
-        // flags === 0 guard and the A1.7 gen checks make it run once per disposal,
-        // next to activeNodes, so signals + computeds + effects === activeNodes holds
-        // under owner-cascade and re-entrant disposal, inside cleanups too.
-        if ((f & 32 /* FLAG_SIGNAL */) !== 0) statSignals--;
-        else if ((f & 1 /* FLAG_COMPUTED */) !== 0) statComputeds--;
-        else if ((f & 2 /* FLAG_EFFECT */) !== 0) statEffects--;
-        statTotalDisposals++;   // 1.4: every node returned to the pool
+        try {
+            if (mute !== null) errs = tripError(errs);
+            for (;;) {
+                if (n.flags !== 256 /* FLAG_DYING */) return errs;   // a callback ran destroy(): the node is free
+                // Op 2, once per node: marked as announced before the call.
+                if ((n.revertEpoch & 1024) === 0) {
+                    const f = n.revertEpoch;
+                    n.revertEpoch = f | 1024;
+                    if (mutationHook !== null && (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {
+                        try { mutationHook(2, n.id, f); } catch (e) {
+                            if (errs === null) errs = [e]; else errs[errs.length] = e;
+                        }
+                    }
+                }
+
+                // Children first, newest first: pop one and go down.
+                const c = n.firstOwned;
+                if (c !== null) {
+                    enterDeath(c);
+                    n.firstOwned = c.nextOwned;
+                    if (c.nextOwned !== null) { c.nextOwned.prevOwned = null; c.nextOwned = null; }
+                    n = c;   // c.owner stays set: the way back
+                    const x = (nodeSeq - tdSeq) | 0;
+                    if (mute === null && x > 1000 && ((c.id - tdSeq) | 0) >= 0 && ((tdBudget - x) | 0) < 0) {
+                        mute = c;
+                        errs = tripError(errs);
+                    }
+                    continue;
+                }
+
+                // Own cleanups, once (bit 512). They may have given the node new children: look again.
+                if (n.cleanupFn !== undefined && (n.revertEpoch & 512) === 0) {
+                    if (mute !== null) n.cleanupFn = undefined;
+                    else {
+                        try { errs = runDyingCleanup(n, errs); } catch (e) {
+                            if ((n.revertEpoch & 512) === 0) throw e;   // never started (overflow at the call): resume later
+                            if (errs === null) errs = [e]; else errs[errs.length] = e;
+                        }
+                        continue;
+                    }
+                }
+
+                // CROSS-EDGE L2->L1: the node's own dep links, freeLink's steps inline -- no call between
+                // the unlink and the return to the pool. The hooks run last (ARG-E1 / F8, A1 r2): the link
+                // is already pooled, so a throwing one strands nothing.
+                for (let d = n.headDep; d !== null; d = n.headDep) {
+                    const src = d.source, nx = d.nextDep, pS = d.prevSub, nS = d.nextSub;
+                    n.headDep = nx;
+                    if (nx !== null) nx.prevDep = null; else n.tailDep = null;
+                    if (pS !== null) pS.nextSub = nS; else src.headSub = nS;
+                    if (nS !== null) nS.prevSub = pS; else src.tailSub = pS;
+                    d.source = null;   // prevDep is null: d was the head
+                    d.target = null;
+                    d.nextDep = null;
+                    d.prevSub = null;
+                    d.nextSub = null;
+                    d.nextFree = freeLinkHead;
+                    freeLinkHead = d;
+                    activeLinks = (activeLinks - 1) | 0;
+                    if ((mutationHook !== null || (lifecycleCount !== 0 && src.headSub === null)) &&
+                        (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {
+                        try {
+                            if (mutationHook !== null) fireOp4(src, n);
+                            if (lifecycleCount !== 0 && src.headSub === null) fireDisconnect(src);
+                        } catch (e) {
+                            if (errs === null) errs = [e]; else errs[errs.length] = e;
+                        }
+                    }
+                }
+                if (n.firstOwned !== null) continue;   // adopted during the dep walk
+
+                // Sub links. No user code runs here.
+                // CURSOR REPAIR (1.4.0; every frame since A1.2): `t` may be MID-RUN with its re-tracking
+                // cursor (live, or saved by its frame: F15) on this very link. Pooling the link would leave
+                // the cursor on a freed slot, and the frame's sever would free it twice; move the cursor to
+                // the next dep first. Only a COMPUTING target has a frame, so only it can hold a cursor.
+                for (let l = n.headSub; l !== null; l = n.headSub) {
+                    const t = l.target, p = l.prevDep, x = l.nextDep;
+                    if ((t.flags & 8 /* FLAG_COMPUTING */) !== 0) repairCursor(l, x);   // first: an overflow here leaves the link whole
+                    const nS = l.nextSub;
+                    n.headSub = nS;
+                    if (nS !== null) nS.prevSub = null; else n.tailSub = null;   // whole again before the next iteration can overflow
+                    if (p !== null) p.nextDep = x; else t.headDep = x;
+                    if (x !== null) x.prevDep = p; else t.tailDep = p;
+                    l.source = null;
+                    l.target = null;
+                    l.prevDep = null;
+                    l.nextDep = null;
+                    l.prevSub = null;
+                    l.nextSub = null;
+                    l.nextFree = freeLinkHead;
+                    freeLinkHead = l;
+                    activeLinks = (activeLinks - 1) | 0;
+                }
+
+                if (n.flags !== 256 /* FLAG_DYING */) return errs;   // a callback ran destroy(): nothing left to finish
+                // LEDGER #40: drop observeObservers hooks before the slot is pooled (else the next resident inherits them).
+                if (lifecycleCount !== 0) dropLifecycleHooks(n);
+                const f = n.revertEpoch, up = n.owner;
+                const sp = scopeDepth !== 0 && (f & 8 /* FLAG_COMPUTING */) === 0 && scopeOwned(n);
+
+                // EPILOGUE: no call and no loop from here to the last write, so an overflow cannot cut it.
+                n.computeFn = undefined;
+                n.cleanupFn = undefined;
+                n.scheduler = undefined;
+                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one
+                n.value = undefined;
+                n.equals = undefined;
+                n.tailSub = null;
+                n.owner = null;
+                n.revertEpoch = 0;
+                n.preBatchValue = undefined;
+                n.preBatchVersion = 0;
+                n.preBatchEvals = 0;   // FIX-R (A3, F5)
+                n.nextMark = null;   // markDownstreamInEval can leave a shadow mark
+                n.flags = 0;
+                n.gen = (n.gen + 1) | 0;   // again: a descriptor minted while the node was dying must not fit the slot's next resident
+                if ((f & 8 /* FLAG_COMPUTING */) !== 0) {
+                    n.nextFree = pinnedHead;   // A1.8 / F15: running -> pinned; a pin is released at its own frame / cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open
+                    pinnedHead = n;
+                } else if (sp) {
+                    n.nextFree = scopePinHead;   // D-b183-3 / SG2: a scope's owner -> scope-pinned; released when its last scope closes
+                    scopePinHead = n;
+                } else {
+                    n.nextFree = freeNodeHead;
+                    freeNodeHead = n;
+                }
+                activeNodes = (activeNodes - 1) | 0;
+                dyingCount--;
+                // Live per-kind count: every disposal ends here, once per node, next to activeNodes, so
+                // signals + computeds + effects === activeNodes holds inside cleanups too. Keyed off the parked flags.
+                if ((f & 32 /* FLAG_SIGNAL */) !== 0) statSignals--;
+                else if ((f & 1 /* FLAG_COMPUTED */) !== 0) statComputeds--;
+                else statEffects--;
+                statTotalDisposals++;   // 1.4: every node returned to the pool
+
+                if (mute === n) mute = null;
+                if (up === null) return errs;
+                n = up;   // climb: the owner looks at its children again
+            }
+        } catch (e) {   // the engine's own stack overflow: every user callback above has its own catch
+            if (n.flags === 256 /* FLAG_DYING */) {   // else destroy() freed it: nothing to resume
+                n.nextFree = dyingHead;
+                dyingHead = n;
+            }
+            if (errs === null) errs = [e]; else errs[errs.length] = e;
+            return errs;
+        }
     }
 
     /**
@@ -1399,7 +1521,7 @@ export function createRegistry(config) {
         //
         // Every node leaving the pool is guaranteed-clean for the eight fields
         // {headDep, tailDep, headSub, tailSub, revertEpoch, preBatchValue,
-        // preBatchVersion, preBatchEvals (FIX-R)}: dispose() clears them on the recycle path, and the
+        // preBatchVersion, preBatchEvals (FIX-R)}: teardown clears them on the recycle path, and the
         // ReactiveNode constructor initializes them to the same values on the
         // fresh-allocation path (chunked refill above). Re-writing them
         // here was defense against a state that cannot exist.
@@ -1425,9 +1547,9 @@ export function createRegistry(config) {
         //
         // 1.2.3 clean free-list invariant (extended to the owner tree):
         // owner / prevOwned / firstOwned are all guaranteed-null on every node
-        // leaving the pool. Both teardown paths null them -- disposeNode (lines
-        // ~451-453) on direct dispose, runCleanup (lines ~609-615) on parent
-        // cascade -- and the ReactiveNode constructor inits them to null on the
+        // leaving the pool. teardown nulls them -- at its entry for the node the
+        // disposal starts with, at the pop and in the epilogue for an owned child
+        // -- and the ReactiveNode constructor inits them to null on the
         // fresh-allocation path. The three former null-writes here (firstOwned,
         // the adoption-path prevOwned, and the else-branch owner) were defense
         // against a state that cannot exist. Only the writes that establish the
@@ -1435,7 +1557,8 @@ export function createRegistry(config) {
         // the adoption path. nextOwned is written unconditionally on adoption
         // (it takes the prior firstOwned, which may be non-null), so it is a
         // real lifetime write, not a redundant clear.
-        // A dead owner (disposed, slot pinned: A1.8) adopts nothing; the node is unowned (DV-A1-4).
+        // A dead owner (disposed, slot pinned: A1.8) adopts nothing; the node is unowned (DV-A1-4). An owner
+        // that is being disposed (flags 256) still adopts: teardown looks at its children again (1.6.2).
         if (currentOwner !== null && (flags & (1 /* FLAG_COMPUTED */ | 2 /* FLAG_EFFECT */)) !== 0 && currentOwner.flags !== 0) {
             node.owner = currentOwner;
             node.nextOwned = currentOwner.firstOwned;
@@ -1527,10 +1650,10 @@ export function createRegistry(config) {
     }
 
     /**
-     * Cascade-dispose owned children inside-out (deepest first), then invoke this
-     * node's own cleanup if any. Cascade order is the v1.2 conformance fix for
-     * #238 / #241 / #243 -- nested cleanups must fire grandchild -> child -> outer
-     * so that a parent's cleanup still sees its own state intact.
+     * The cleanups of a RE-RUN (a disposal goes through teardown instead): cascade-dispose
+     * owned children inside-out (deepest first), then invoke this node's own cleanup if any.
+     * Cascade order is the v1.2 conformance fix for #238 / #241 / #243 -- nested cleanups must
+     * fire grandchild -> child -> outer. The re-running node itself stays live (unless a cleanup disposes it).
      * @private
      */
     function runCleanup(node) {
@@ -1538,46 +1661,78 @@ export function createRegistry(config) {
         // This matches the universal invariant in the upstream conformance suite
         // (#238 / #241 / #243): nested cleanups run inside-out on owner-tree
         // disposal, mirroring the parent-knows-best assumption shared with
-        // React / Solid (children may rely on parent state being live at their
-        // cleanup time, but never the reverse).
+        // React / Solid (a child's cleanup runs before its parent's, never the
+        // reverse). teardown keeps the same order.
         // A1 r2: a two-test dispatcher so it stays small enough to inline into
         // executeEffect / pullComputed (and through them into flushEffects); the
         // work lives in two cold helpers. Zero calls when there is nothing to do.
         if (node.firstOwned !== null) disposeOwned(node);
         if (node.cleanupFn !== undefined) runOwnCleanup(node);
     }
-    /** Cascade-dispose the owned children (cold half of runCleanup). @private */
+    /** Cascade-dispose the owned children (cold half of runCleanup); throws what their callbacks threw. @private */
     function disposeOwned(node) {
-        // Pop from the front (A1.10, S4): the owned list stays consistent at every user-code
-        // point and is re-read after each disposal, so a cleanup that disposes a later sibling
-        // (which unlinks itself from this list) cannot end the cascade early.
+        const errs = cascadeOwned(node);
+        if (errs !== null) throw teardownError(errs);
+    }
+    /**
+     * Tear down every owned child of a live node, whatever their callbacks throw; returns the
+     * errors in throw order (null = none). Only a stack overflow at a child's entry ends it early
+     * (cascadeLoop). The list is re-read after each child (A1.10, S4), so a
+     * cleanup that disposes a later sibling cannot end the cascade early.
+     * F-LATE-1 (LEDGER #132): a cascade reached at depth 0 outside a flush (a top-level re-run of an
+     * owner: a computed read, a scheduler thunk) runs as a batch, like disposeGuarded's bracket, so a
+     * child's cleanup write only queues; the bracket flushes once the cascade is done (flushShielded),
+     * and an error of that flush replaces the collected ones (LEDGER #64). cascadeBatch marks the
+     * bracket's level so notSettled() (reset / destroy) sees only user batches.
+     * @private
+     */
+    function cascadeOwned(node) {
         const g = node.gen;
-        let child, left = walkDebt + 2 * (100000 + nodePool.length);   // F-LATE-2 guard, see throwWalkCycle: counts by 2; bit 0 = this cascade opened the bracket (++, never |= 1: past 2^31 that turns negative)
-        // F-LATE-1 (LEDGER #132): a cascade reached at depth 0 outside a flush (a top-level re-run of an
-        // owner: a computed read, a scheduler thunk) runs as a batch, like disposeGuarded's bracket, so a
-        // child's cleanup write only queues; the bracket flushes once the cascade is done (flushShielded).
-        // cascadeBatch marks the bracket's level so notSettled() (reset / destroy) sees only user batches.
-        if (batchDepth === 0 && !isFlushing) { left++; batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1; cascadeBatch = 1; }
+        let errs = null, top = false;
+        if (batchDepth === 0 && !isFlushing) {
+            top = true;
+            batchEpoch = (batchEpoch + 1) | 0;
+            if (batchEpoch === 0) batchEpoch = 1;
+            batchDepth = 1;
+            cascadeBatch = 1;
+        }
+        if (tdWalks === 0) {   // open a teardown, see disposeNode
+            tdSeq = nodeSeq;
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
+        }
+        tdWalks++;
+        tdOpen++;
         try {
-            while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node
-                if ((left -= 2) < walkDebt) throwWalkCycle();
-                node.firstOwned = child.nextOwned;
-                if (child.nextOwned !== null) child.nextOwned.prevOwned = null;
-                // Detach immediately to optimise disposeNode processing
-                child.owner = null;
-                child.prevOwned = null;
-                child.nextOwned = null;
-                disposeNode(child);
-            }
-        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }
+            errs = cascadeLoop(node, g);   // a function of its own for the reason given at resetRounds
+        } finally {
+            tdOpen--;
+            if (--tdWalks === 0) tdBudget -= (nodeSeq - tdSeq) | 0;
+            if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); }
+        }
         // F-b33-1: the body has read nothing yet and will read these writes -> not stale.
         if (node.gen === g) node.flags &= ~64 /* FLAG_STALE_READ */;
+        return errs;
     }
-    /** Run this node's own cleanup(s) (cold half of runCleanup). @private */
+    /** cascadeOwned's loop. F-b224-1: stops once a child's cleanup disposed the node (gen moved). @private */
+    function cascadeLoop(node, g) {
+        let child, errs = null;
+        while (node.gen === g && (child = node.firstOwned) !== null) {
+            try { errs = teardown(child, errs); } catch (e) {
+                // Overflow at teardown's entry: the child is still live and attached; stop, the next run disposes it.
+                if (errs === null) errs = [e]; else errs[errs.length] = e;
+                break;
+            }
+        }
+        return errs;
+    }
+    /**
+     * Run this node's own cleanup(s) before a re-run (cold half of runCleanup). One that throws
+     * ends the list: the later ones are dropped. A disposal runs them all (runDyingCleanup). @private
+     */
     function runOwnCleanup(node) {
         const cleanup = node.cleanupFn;
         // Cleared BEFORE the call (A1.7): a cleanup that disposes its own node must not
-        // run itself again from the re-entrant disposeNode.
+        // run itself again from that node's teardown.
         node.cleanupFn = undefined;
         // S10: #30 gen-safe restore -- a cleanup that disposes the saved observer/owner
         // (whose slot may already be recycled) must not re-seat it.
@@ -1605,8 +1760,8 @@ export function createRegistry(config) {
     // it and wedge the node. The fast path runs no user code. One combined test keeps the zero-call fast
     // path (small enough to inline into the frames); the cold half wraps the unchanged
     // runCleanup in try/catch with its own gen snapshot, so a cascade throw (disposeOwned)
-    // still skips the node's own cleanups, as on the dispose path. disposeNode keeps the
-    // plain runCleanup: a throwing dispose cleanup rethrows and the node stays live (#56).
+    // still skips the node's own cleanups: they stay attached for the next run. A disposal does
+    // not come through here: teardown runs every cleanup whatever the others throw (1.6.2, replaces #56).
     function runCleanupE(node) {
         if (node.firstOwned !== null || node.cleanupFn !== undefined) rerunCleanupEffect(node);
     }
@@ -1626,38 +1781,30 @@ export function createRegistry(config) {
     var skipPreRunCleanup = null;   // one shot: the node whose next run-start cold half runs no cleanup
     /**
      * Drain the cleanups attached to a never-run node, catching every throw. Owned children
-     * first (disposeOwned), repeated only after a child threw, at most maxFlushPasses passes;
-     * at the cap a CycleError joins the errors and the children still attached and the own
-     * list wait for the next run. Otherwise the node's own list runs once (entries after a
-     * throwing one are dropped, as at every re-run). Takes its own gen snapshot: a cleanup
-     * that disposes / recycles the node stops the drain at once. Returns null when nothing
-     * threw, else the errors in disposal order. Only the node crosses the call; the errors
-     * array and the CycleError allocate on the error path only.
+     * first (cascadeOwned: all of them, whatever they throw; only an error of its closing flush
+     * arrives as a throw and replaces theirs), then the node's own list once (entries after a
+     * throwing one are dropped, as at every re-run). Takes its own gen snapshot: a cleanup that
+     * disposes / recycles the node stops the drain. Returns null when nothing threw, else the
+     * errors in throw order. Only the node crosses the call; the errors array allocates on the
+     * error path only.
      * @private
      */
     function drainPreRun(node) {
         const g = node.gen;
         let errs = null;
-        for (let n = 1; ; n++) {
-            if (node.firstOwned !== null) {
-                try { disposeOwned(node); } catch (e) {
-                    (errs ??= []).push(e);
-                    if (node.gen !== g) return errs;
-                    if (n >= maxFlushPasses) { errs.push(new Error("CycleError: owned cleanups kept throwing before the body ran")); return errs; }
-                    continue;
-                }
-                if (node.gen !== g) return errs;
-            }
-            if (node.cleanupFn !== undefined) {
-                try { runOwnCleanup(node); } catch (e) { (errs ??= []).push(e); }
-            }
-            return errs;
+        if (node.firstOwned !== null) {
+            try { errs = cascadeOwned(node); } catch (e) { errs = [e]; }
+            if (node.gen !== g) return errs;
         }
+        if (node.cleanupFn !== undefined) {
+            try { runOwnCleanup(node); } catch (e) { (errs ??= []).push(e); }
+        }
+        return errs;
     }
     /**
      * Run a never-run node's first body after a drain that threw (COMPUTING | STALE_READ
-     * already cleared). Anything still attached was attached during the drain and belongs to
-     * the next run, so the one-shot skip is set. No user code runs between the set and the
+     * already cleared). Anything still attached was attached during the drain (or left by a
+     * stack overflow in it) and belongs to the next run, so the one-shot skip is set. No user code runs between the set and the
      * body's run-start dispatcher; the drain gave the node no links and no stamp (COMPUTING
      * blocked nested runs, runOwnCleanup nulls currentObserver), so the dispatcher's test
      * holds, the cold half diverts to firstRunCleanupE / firstRunCleanupC again, and that
@@ -1673,7 +1820,7 @@ export function createRegistry(config) {
         finally { if (skipPreRunCleanup === node) skipPreRunCleanup = null; }
     }
     /**
-     * The first run's error: one error as itself, several as an AggregateError in disposal
+     * The first run's error: one error as itself, several as an AggregateError in throw
      * order with the body's error last when the body ran. Error path only.
      * @private
      */
@@ -1876,10 +2023,12 @@ export function createRegistry(config) {
             // startNode is a signal (never a link target, never pushed), a push always
             // overwrites nextMark, the re-push test only fires on a node stamped in this
             // walk (modulo the 2^32 markEpoch wrap: a stale match costs one harmless extra
-            // re-walk), and disposeNode clears nextMark. No extra retention: nodePool owns
+            // re-walk), and teardown clears nextMark. No extra retention: nodePool owns
             // every node for the registry's life, and destroy() nulls nextMark.
             n.nextMark = nc ? startNode : null;
-            if (!nc && (n.flags & 8 /* FLAG_COMPUTING */) !== 0) {
+            // A node disposed from inside its own frame keeps its subscribers until its teardown reaches
+            // them: its COMPUTING bit is then read from the parked flags (1.6.2).
+            if (!nc && ((n.flags === 256 /* FLAG_DYING */ ? n.revertEpoch : n.flags) & 8 /* FLAG_COMPUTING */) !== 0) {
                 nc = true;
                 floor = markHead;
             }
@@ -2045,7 +2194,7 @@ export function createRegistry(config) {
      * HEAD-equal); a deferred-scheduler resident then gets a second call at its own entry (R1).
      * F3 / F4 (AUD-F G2, unq4): an entry that throws (pre-walk, scheduler, or body) clears
      * QUEUED in its catch arm when node.evalVersion !== 0 and flushCur still names the entry's
-     * node (R0c, F-b224-1: disposeNode nulls flushCur at the gen bump). A run clears QUEUED only after its
+     * node (R0c, F-b224-1: enterDeath nulls flushCur when that node's disposal starts). A run clears QUEUED only after its
      * pre-walk, and a scheduler that throws before calling run never reaches it, so without
      * the clear the consumed entry would leave QUEUED set and no later change could schedule
      * the effect ((c) below is a scheduler that throws after calling run). The catch arm runs
@@ -2059,7 +2208,7 @@ export function createRegistry(config) {
      * (b) a depth-0 dispose that recycles the slot into a QUEUED resident with a live entry,
      * then a throw: the clear hits the resident and its entry is skipped (test/119 (b): the
      * slot is recycled before the stale entry runs). R0c (F-b224-1) closes only the
-     * during-entry routes: disposeNode nulls flushCur at the gen bump, so a slot disposed and
+     * during-entry routes: enterDeath nulls flushCur before the gen bump, so a slot disposed and
      * recycled during the entry keeps its resident's QUEUED.
      * (c) a synchronous scheduler that runs the thunk, writes a dependency, then throws: the
      * entry the write pushed loses QUEUED and is skipped.
@@ -2092,7 +2241,7 @@ export function createRegistry(config) {
 
                 for (let i = 0; i < toRun; i++) {
                     const node = currentQueue[i];
-                    flushCur = node;   // R0c: this entry's node until disposeNode nulls it at the gen bump
+                    flushCur = node;   // R0c: this entry's node until enterDeath nulls it
                     try {
                         // F21: run only while QUEUED; a stale entry (disposed, recycled into an
                         // un-queued resident, or period already served) -> skip
@@ -2115,6 +2264,7 @@ export function createRegistry(config) {
             normalExit = true;
         } finally {
             isFlushing = false;
+            tdFresh = tdOpen;   // the operation is over: the next teardown gets a new budget, unless one is still open (any registry)
             if (!normalExit) {
                 const n = flushErrorCount;
                 flushErrorCount = 0;   // F-ERR-1: before the loop, whose back-edge can overflow
@@ -2168,7 +2318,7 @@ export function createRegistry(config) {
     function fireRecompute(node) { if (mutationHook !== null) fireOp5(node); }
     function fireOp5(node) { try { mutationHook(5, node.id, 0); } catch (e) { activeObserverCurrentDep = null; throw e; } }
     // Op 4 (edge removed), out of line for freeLink's size; runs only while a listener is installed. A
-    // listener that throws skips freeLink's 1->0 tail, so the catch delivers it first; a throwing
+    // listener that throws skips the caller's 1->0 step (freeLink, teardown), so the catch delivers it first; a throwing
     // onDisconnect then replaces the listener's error (the #46 precedence).
     function fireOp4(s, t) { try { mutationHook(4, s.id, t.id); } catch (e) { if (lifecycleCount !== 0 && s.headSub === null) fireDisconnect(s); throw e; } }
     // FIX-R (A3, F5; D-AUD-3): checked at revert time, cold -- read.set / boxSet call it only after a set
@@ -2216,21 +2366,21 @@ export function createRegistry(config) {
     // peek = true, so it delivers, consumes and sets the floor but marks nothing; the read closure and
     // pullComputed pass no second argument (undefined, a reader).
     // A disposed observer CAN be seen here: a nested computed frame that disposed it restores it in
-    // refreshComputed's finally (no gen check). Its flags are 0 (a dead slot), so the COMPUTING test is
+    // refreshComputed's finally (no gen check). Its flags are 0 (a dead slot; 256 if an overflow cut its teardown), so the COMPUTING test is
     // the dead-observer guard (test/114 A11x: without it the dead effect is marked, effectTail re-queues
     // it and the dead slot runs with no computeFn).
-    // L-1 overflow arm (D-b187-2): a cached stack overflow (RangeError with the V8 or the JSC message,
-    // recognised by constructor + message reads only, never instanceof) resets the node to
+    // L-1 overflow arm (D-b187-2): a cached stack overflow (overflowIn: a RangeError with the V8 or the JSC
+    // message, or an AggregateError that has one as its cause, as teardownError builds it) resets the node to
     // never-evaluated (value undefined, HAS_ERROR clear, version 0, evalVersion 0, markEpoch the far
     // floor) and is thrown; the next read re-runs the body. The reader is not marked (re-pulling would
-    // overflow again). A UCE never has constructor RangeError, so the S1 path is unchanged.
+    // overflow again). A UCE has neither constructor, so the S1 path is unchanged.
     // COMPUTING guard (D-b190-2): inside the node's own refresh (op-5 hook, body, cleanups, the finally's
     // severTail -> op-4 / onDisconnect) the arm falls through to the plain throw v (fail-closed); the outer serve resets.
     // Pre-walk (Q-b191-2): the floor (never 0) makes a frame of this node still in its dependency walk (a dep's
     // hook or body served it) fail refreshComputed's markAtWalk !== node.markEpoch and re-run the body instead of
     // stamping evalVersion over the reset. Residual: a frame whose markAtWalk equals the floor (last mark exactly
     // 0x3FFFFFFF writes back) still stamps it (LEDGER L-1 residual, test/115 A10c/A10d).
-    // Gen re-check (b191 r1): the v.constructor / v.message reads may run a user getter that disposes the node (and
+    // Gen re-check (b191 r1): overflowIn's property reads may run a user getter that disposes the node (and
     // may recycle its slot); a changed gen skips the reset (the reset never touches a stranger) and falls through to
     // the UCE test, which throws a non-UCE v as is.
     // UCE gen + slot re-check (F-b192-1, D-b193-2): the instanceof test (a user Symbol.hasInstance, a Proxy
@@ -2239,8 +2389,7 @@ export function createRegistry(config) {
     // slot no longer holding v throws v as cached: nothing written, nothing marked, no stranger touched.
     function throwComputedError(node, peek) {
         const v = node.value, gen = node.gen;
-        if ((node.flags & 8 /* FLAG_COMPUTING */) === 0 && v !== null && typeof v === "object" && v.constructor === RangeError &&
-            (v.message === "Maximum call stack size exceeded" || v.message === "Maximum call stack size exceeded.") && node.gen === gen) {
+        if ((node.flags & 8 /* FLAG_COMPUTING */) === 0 && overflowIn(v) !== null && node.gen === gen) {
             node.value = undefined; node.flags &= ~16 /* FLAG_HAS_ERROR */; node.version = 0; node.evalVersion = 0;
             const g = globalVersion, m = g < -0x40000001 ? (g + 0x40000002) + 0x7FFFFFFF : g - 0x3FFFFFFF; node.markEpoch = m === 0 ? -1 : m; throw v;
         }
@@ -2289,7 +2438,7 @@ export function createRegistry(config) {
     function executeEffect(node) {
         if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) throwEffectCycle();
         // SELF-DISPOSE / ABA DETECTION: snapshot the gen ONCE, before any user code (the
-        // pre-walk's pulls, runCleanup's cleanups, the body). disposeNode bumps gen, so if
+        // pre-walk's pulls, runCleanup's cleanups, the body). enterDeath bumps gen, so if
         // it advanced the node was disposed -- and, if that happened at depth 0, possibly
         // recycled into a stranger (F15 as amended by F-b224-1: a pin is released at its own frame /
         // cleanup-arm exit, when the last scope owning it closes, or at depth 0 when no arm or scope is open).
@@ -2939,6 +3088,9 @@ export function createRegistry(config) {
      *        effect once; no double run).
      * @returns {() => void}         Dispose function. Idempotent. Safe to call
      *                               after registry.destroy() or registry.reset().
+     *                               The disposal always finishes; what its cleanups
+     *                               threw is thrown at the end (one error as it is,
+     *                               several as an `AggregateError`).
      */
     function effect(fn, opts) {
         const scheduler = (opts !== undefined) ? opts.scheduler : undefined;
@@ -2959,7 +3111,7 @@ export function createRegistry(config) {
                 const gen = node.gen | 0;
                 // Cache the gen-bound thunk so re-schedules reuse the same closure.
                 // The inline guard preserves ABA correctness across dispose+recycle
-                // (gen bumps on disposeNode -> stale thunk no-ops).
+                // (enterDeath bumps gen -> stale thunk no-ops).
                 node.schedulerThunk = () => {
                     if (node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);
                 };
@@ -3019,7 +3171,9 @@ export function createRegistry(config) {
             if (typeof api === "function" && typeof api.peek !== "function") api();
             return;
         }
-        if (api[NODE_GEN] !== node.gen) return;
+        // Stale handle: nothing to do -- except on a node whose teardown a stack overflow cut short. With no
+        // teardown open, disposeNode then resumes it.
+        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;
         if (node.flags !== 0) {
             disposeGuarded(node);
         }
@@ -3037,7 +3191,7 @@ export function createRegistry(config) {
     function disposeGuarded(node) {
         // F-LATE-1 (LEDGER #132): a public dispose at depth 0 outside a flush runs as a batch (epoch
         // bump, depth 1) and flushes once the node is fully disposed, so a cleanup write only queues;
-        // the disposed node's own entry is then skipped (flags 0, F21). Inside batch() or a flush the
+        // an entry queued before the disposal is then skipped (flags 0, F21). Inside batch() or a flush the
         // enclosing bracket flushes. Error policy = batch(): a closing-flush error replaces one in flight.
         if (batchDepth !== 0 || isFlushing) {
             disposeDepth++;
@@ -3080,7 +3234,7 @@ export function createRegistry(config) {
         if (batchDepth === 0) {
             batchEpoch = (batchEpoch + 1) | 0;
             // 2^32 wraparound sentinel: batchEpoch is bumped here and in the two top-level
-            // disposal brackets (disposeGuarded, disposeOwned) (and reset to 1 by destroy()), so
+            // disposal brackets (disposeGuarded, cascadeOwned) (and reset to 1 by destroy()), so
             // reaching 0 costs 4,294,967,295 top-level batch() calls or top-level disposals. Kept
             // because revertEpoch comparisons treat 0 as "no capture".
             /* c8 ignore next -- 2^32 wraparound; unreachable without ~4.3e9 batches or top-level disposals */
@@ -3131,10 +3285,16 @@ export function createRegistry(config) {
         return currentOwner !== null && currentOwner.flags !== 0 ? describeNode(currentOwner) : undefined;
     }
     function runWithOwner(ownerHandle, fn) {
-        const node = liveNode(ownerHandle);
+        let node = liveNode(ownerHandle);
+        // An owner that is being disposed still adopts (1.6.2): the child is disposed with it. Its kind is in the
+        // parked flags; a dying signal is no owner.
+        if (node === undefined) {
+            node = dyingNode(ownerHandle);
+            if (node !== undefined && (node.revertEpoch & 3) === 0) node = undefined;
+        }
         const pw = currentOwner, pwg = pw !== null ? pw.gen : 0;
         const po = currentObserver, pg = po !== null ? po.gen : 0;
-        currentOwner = (node !== undefined && (node.flags & (1 /* FLAG_COMPUTED */ | 2 /* FLAG_EFFECT */)) !== 0) ? node : null;
+        currentOwner = (node !== undefined && (node.flags & 259 /* FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING */) !== 0) ? node : null;
         currentObserver = null;
         const scoped = currentOwner !== null;
         if (scoped) scopeOwners[scopeDepth++] = currentOwner;   // D-b183-3: no call between this push and the try
@@ -3186,10 +3346,15 @@ export function createRegistry(config) {
      * children's cleanups run BEFORE this one (#238 / #241 / #243).
      *
      * No-op if called outside an effect / computed body, or after the enclosing owner
-     * was disposed (the same no-op a body that disposed itself already gets): fn is dropped.
+     * was disposed (the same no-op a body that disposed itself already gets): fn is dropped. An fn
+     * attached with runWithOwner to an owner whose disposal has already reached its own cleanups may be
+     * dropped too.
+     *
+     * If a cleanup throws while the node is being disposed, the node's other cleanups still run and the
+     * disposal finishes. Before a re-run the cleanups after the throwing one are dropped.
      *
      * A cleanup attached with runWithOwner to a node that has not run yet runs before that
-     * node's first run, as today. If one throws, the owned children still attached are disposed, the cleanups
+     * node's first run, as today. If one throws, the owned children are still all disposed, the cleanups
      * after the throwing one in that list are dropped (as at every re-run), and the first run still runs its
      * body; the error is then that run's error: a computed caches it (AggregateError [cleanup errors..., body
      * error] when more than one) until its next dependency change, an effect rethrows it from the run.
@@ -3326,6 +3491,8 @@ export function createRegistry(config) {
         fixLen = 0;
 
         pinnedHead = null;   // A1.8: pinned slots are released with the rest of the pool
+        dyingHead = null;   // cut teardowns are gone too; a walk still open sees flags 0 and stops
+        dyingCount = 0;
         scopePinHead = null;   // SG2: scope pins likewise; armDepth is not zeroed here (R1bNZ)
         flushCur = null;
         // C-RESET D-2: the next node / link miss regrows the pools from the constructor config.
@@ -3336,7 +3503,7 @@ export function createRegistry(config) {
         activeQueueLen = 0;
         isFlushing = false;
         batchDepth = 0;
-        cascadeBatch = 0;   // F-LATE-1 (LEDGER #132): disposeOwned's bracket level goes with batchDepth
+        cascadeBatch = 0;   // F-LATE-1 (LEDGER #132): cascadeOwned's bracket level goes with batchDepth
         currentObserver = null;
         currentOwner = null;
         activeObserverCurrentDep = null;
@@ -3391,31 +3558,33 @@ export function createRegistry(config) {
 
     /**
      * Dispose every live node and keep the registry (C-RESET). The owner cascade runs
-     * inside-out; onGraphMutation fires op 2 per disposal attempt and op 4 per dep link,
+     * inside-out; onGraphMutation fires op 2 once per node and op 4 per dep link,
      * onDisconnect fires on a source's last-subscriber loss. Order: rounds of three phases --
      * effects, then computeds, then signals -- each walking the pool from the highest slot down
-     * and disposing every live root (owner null) of that kind; in a fresh registry that is newest
-     * first, consumers before producers. Rounds repeat while nodes stay live. Runs inside batch(),
+     * and disposing every live root of that kind (no owner, or one that is already being disposed);
+     * in a fresh registry that is newest first, consumers before producers. Rounds repeat while nodes stay live. Runs inside batch(),
      * so cleanup writes do not flush mid-reset.
      *
-     * Each cleanup runs at most once; a throwing cleanup skips the same node's later onCleanup
-     * callbacks (as dispose()). A root whose disposal throws is retried in the same round while
-     * each retry consumes a cleanup, a child or a node. op 2 fires on every disposal attempt, so
-     * it may fire more than once for a node whose cleanup (or a descendant's, or a listener)
-     * threw. Rounds count toward maxFlushPasses only when they create nodes or make no progress;
-     * past that it throws an AggregateError carrying every collected error, survivors live:
-     * `[lite-signal] reset: cleanups kept creating nodes (...)` or `[lite-signal] reset: no
-     * progress (...)`, an error of batch()'s closing flush last. Otherwise one cleanup error is
-     * rethrown as-is; two or more become an `AggregateError` ("reset: cleanups threw") in throw
-     * order. Throws `[lite-signal] reset: graph not settled (...)`, before any state is touched,
+     * Each cleanup runs once, and every disposal finishes whatever the cleanups and listeners
+     * throw (1.6.2). A cleanup that keeps creating children hits the limit of the disposal walk:
+     * past about 500000 new nodes they are freed without their cleanups, with a CycleError.
+     * Rounds count toward maxFlushPasses only when they create nodes (new roots need another
+     * round) or make no progress; past that it throws an AggregateError carrying every collected
+     * error, survivors live: `[lite-signal] reset: cleanups kept creating nodes (...)` or
+     * `[lite-signal] reset: no progress (...)`, an error of batch()'s closing flush last.
+     * Otherwise one cleanup error is rethrown as-is; two or more become an `AggregateError`
+     * ("reset: cleanups threw") in throw order. Throws `[lite-signal] reset: graph not settled (...)`, before any state is touched,
      * while a flush, dispose, reset, batch, computed / effect body or onGraphMutation listener is
-     * in flight (C-RESET D-4).
+     * in flight (C-RESET D-4). A reset() from a cleanup of an owner's top-level re-run disposes
+     * everything that is still live, but leaves the nodes already being disposed to that re-run:
+     * their remaining cleanups run after reset() returned.
      *
      * stats(): the live gauges (signals, computeds, effects, activeNodes, activeLinks) fall to 0;
      * totalAllocations and poolGrowths are kept; totalDisposals grows by the nodes disposed;
      * capacities and pools stay (C-RESET D-1). Node ids continue (nodeSeq is not rewound). Every
      * old handle reads undefined and its set is a no-op. Allocates nothing unless a cleanup or
-     * listener throws or the maxFlushPasses bound is reached (the D-6 AggregateError).
+     * listener throws, the disposal walk's limit trips (a CycleError) or the maxFlushPasses bound is
+     * reached (the D-6 AggregateError).
      */
     function reset() {
         const ns = notSettled();
@@ -3446,22 +3615,44 @@ export function createRegistry(config) {
      * reset()'s rounds, run as batch(resetRounds) (hoisted: no closure per call). Returns null,
      * or the cleanup / listener errors in throw order (with the D-6 AggregateError, the only
      * allocations: error or bound path only).
-     * Each root's disposeNode sits in its own try / catch and is retried in the same round while
-     * the failed attempt made progress that cannot regenerate without creating a node: a
-     * disposal, a detached child, or a cleanup consumed to undefined (runOwnCleanup clears it
-     * before the call). An attempt that changes nothing (an op-2-entry thrower) or creates a node
-     * ends the root's turn. A round counts toward maxFlushPasses when it created a node (why 1)
-     * or disposed nothing and detached no child (why 2); past the bound it leaves the D-6
-     * AggregateError in resetFail and returns null (reset() throws it after the closing flush).
-     * nodeSeq / statTotalDisposals are only copied and compared; every counter is a Smi local.
+     * All rounds are one open teardown (see disposeNode). The loop lives in its own function: a stack
+     * overflow raised while V8 replaces a hot loop's frame can skip that frame's own finally (seen in
+     * review), and the counters must come down.
      * Cold.
      * @private
      */
     function resetRounds() {
+        if (tdWalks === 0) {   // open a teardown, see disposeNode
+            tdSeq = nodeSeq;
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
+        }
+        tdWalks++;
+        tdOpen++;
+        try {
+            return resetWalk();
+        } finally {
+            tdOpen--;
+            if (--tdWalks === 0) tdBudget -= (nodeSeq - tdSeq) | 0;
+        }
+    }
+    /**
+     * The rounds themselves. Each first resumes the teardowns an overflow cut short, then tears down
+     * every live root and every live child waiting under a dying owner. teardown returns the errors of
+     * the callbacks, and throws only on a stack overflow at its entry, which leaves the node for the
+     * next round; finishDying throws only on one in its own frame. Both are collected too. Done when only
+     * dying nodes are left: those of an outer open walk. A round counts toward maxFlushPasses when it
+     * created a node (why 1) or disposed nothing (why 2); past the bound it leaves the D-6
+     * AggregateError in resetFail and returns null (reset() throws it after the closing flush). In a
+     * nested reset() a round that disposed nothing ends it instead.
+     * nodeSeq / statTotalDisposals are only copied and compared; every counter is a Smi local.
+     * Cold.
+     * @private
+     */
+    function resetWalk() {
         let errs = null;
         let counted = 0;
         let why = 0;
-        while (activeNodes !== 0) {
+        while (activeNodes !== dyingCount || dyingHead !== null) {   // dying nodes belong to an outer open walk
             // D-b160-1: counted rounds only grow, by 1, so any maxFlushPasses bounds the loop.
             if (counted >= maxFlushPasses) {
                 resetFail = new AggregateError(errs !== null ? errs : [], why === 2
@@ -3473,32 +3664,29 @@ export function createRegistry(config) {
             }
             const seq0 = nodeSeq;
             const d0 = statTotalDisposals;
-            let lost = 0;
+            if (dyingHead !== null) {
+                try { errs = finishDying(errs); } catch (e) {   // overflow at its entry
+                    if (errs === null) errs = [e]; else errs[errs.length] = e;
+                }
+            }
             for (let p = 0; p < 3; p++) {
                 const kind = p === 0 ? 2 /* FLAG_EFFECT */ : (p === 1 ? 1 /* FLAG_COMPUTED */ : 32 /* FLAG_SIGNAL */);
                 for (let i = nodePool.length - 1; i >= 0; i--) {
                     const n = nodePool[i];
-                    while ((n.flags & kind) !== 0 && n.owner === null) {
-                        const s = nodeSeq;
-                        const d = statTotalDisposals;
-                        const fo = n.firstOwned;
-                        const fc = n.cleanupFn;
-                        try {
-                            disposeNode(n);
-                            break;
-                        } catch (e) {
-                            if (errs === null) errs = [];
-                            errs.push(e);
-                            if (n.firstOwned !== fo) lost = 1;
-                            // Retry only on progress that cannot regenerate without a new node.
-                            if (nodeSeq !== s || (statTotalDisposals === d && n.firstOwned === fo &&
-                                (fc === undefined || n.cleanupFn !== undefined))) break;
+                    // A root, or a child still waiting under an owner that an outer walk is disposing.
+                    if ((n.flags & kind) !== 0 && (n.owner === null || n.owner.flags === 256 /* FLAG_DYING */)) {
+                        try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry: the node is still live
+                            if (errs === null) errs = [e]; else errs[errs.length] = e;
                         }
                     }
                 }
             }
             if (nodeSeq !== seq0) { counted++; why = 1; }
-            else if (statTotalDisposals === d0 && lost === 0) { counted++; why = 2; }
+            else if (statTotalDisposals === d0) {
+                if (tdWalks > 1) return errs;   // nested: not counted, the outer walk goes on
+                counted++;
+                why = 2;
+            }
         }
         return errs;
     }
@@ -3509,7 +3697,10 @@ export function createRegistry(config) {
     }
     function observeObservers(handle, opts) {
         const node = liveNode(handle);
-        if (node === undefined) throw new TypeError("observeObservers: argument is not a reactive handle");
+        if (node === undefined) {
+            if (dyingNode(handle) !== undefined) return () => {};   // being disposed: nothing to observe any more, a quiet no-op
+            throw new TypeError("observeObservers: argument is not a reactive handle");
+        }
         const onConnect = (opts !== undefined) ? opts.onConnect : undefined;
         const onDisconnect = (opts !== undefined) ? opts.onDisconnect : undefined;
         // A5a: every call appends its own reg at the tail (FIFO), born in the node's current phase.
@@ -3525,7 +3716,7 @@ export function createRegistry(config) {
         if (e.tail !== null) e.tail.next = reg; else e.head = reg;
         e.tail = reg;
         // LEDGER #40: gen-stamped -- an off() that outlives its node (disposed, slot re-seated)
-        // is a no-op; disposeNode already dropped the entry, and the live one is a stranger's.
+        // is a no-op; its teardown drops the entry, and a live one is a stranger's.
         // `!reg.live` is the first guard (the stamp backs it): dropLifecycleHooks kills every reg
         // (live = false) when the node is disposed. The stamp matters only when dispose SKIPPED dropLifecycleHooks
         // (lifecycleCount wrapped to 0 while an entry was live). off() captures `reg`, never the
@@ -3551,7 +3742,7 @@ export function createRegistry(config) {
     }
     function describeNode(node) {
         const g = node.gen;
-        const fl = node.flags;
+        const fl = node.flags === 256 /* FLAG_DYING */ ? node.revertEpoch : node.flags;   // a dying node's kind bits are parked
         const kind = (fl & 2 /* FLAG_EFFECT */) !== 0 ? "effect" : (fl & 1 /* FLAG_COMPUTED */) !== 0 ? "computed" : "signal";
         // Plain property assignment, not Object.defineProperty.
         // Object.keys() never includes symbol-keyed properties regardless of
@@ -3576,7 +3767,7 @@ export function createRegistry(config) {
         if (handle == null) return undefined;
         const node = handle[NODE_PTR];
         if (node === undefined) return undefined;
-        if (handle[NODE_GEN] !== node.gen) return undefined;   // stale: slot recycled
+        if (handle[NODE_GEN] !== node.gen || node.flags === 256 /* FLAG_DYING */) return undefined;   // stale: slot recycled; or being disposed (a descriptor minted meanwhile has the current gen)
         return node;
     }
     function nodeId(handle) {
@@ -3683,8 +3874,9 @@ export function createRegistry(config) {
             if (n.flags === 0) continue;   // free / never-used slot
             // D-B (1.6.0): a body running under untrack() / createRoot() / runWithOwner() leaves
             // currentObserver null, so the guard above misses it -- but its node still carries
-            // FLAG_COMPUTING. Fail closed on ANY running body (cold: one AND per live node).
-            if ((n.flags & 8 /* FLAG_COMPUTING */) !== 0) {
+            // FLAG_COMPUTING. Fail closed on ANY running body (cold: one AND per live node), and on a
+            // dying node: a teardown that a stack overflow cut short (dyingHead) and nothing has resumed yet.
+            if ((n.flags & 264 /* FLAG_COMPUTING | FLAG_DYING */) !== 0) {
                 throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
             }
             // D-D2 (1.6.0): a pending scheduled run would be lost (restore carries no scheduler).
@@ -4153,11 +4345,11 @@ export function createRegistry(config) {
     // Declared last (D-CS-1).
     var armDepth = 0;
     // R0c (F-b224-1): the node of the flushEffects entry running now. Only one loop writes it (a nested
-    // flushEffects returns at once: isFlushing). disposeNode nulls it at the gen bump, so the entry's catch
-    // clears QUEUED only while it still names the entry's node; the catch reads it only after the loop's
-    // own store. After a flush it may still name the last entry's node: destroy() clears every pooled
-    // node's fields (value / computeFn / cleanupFn / ...), so that reference holds no user data; reset /
-    // destroy do not null it (nothing reads it outside the loop). Declared last (D-CS-1).
+    // flushEffects returns at once: isFlushing). enterDeath nulls it when that node's disposal starts, so the
+    // entry's catch clears QUEUED only while it still names the entry's node; the catch reads it only after
+    // the loop's own store. After a flush it may still name the last entry's node: teardown clears a node's
+    // fields (value / computeFn / cleanupFn / ...), so a disposed one holds no user data; destroy() nulls
+    // it. Declared last (D-CS-1).
     var flushCur = null;
     // F-GL-1 (LEDGER #93, #142): owner-first effect order. Before a flush entry runs `node`, run every owner
     // effect on its owner chain (walked through effect AND computed owners) that is QUEUED, not COMPUTING and
@@ -4167,7 +4359,7 @@ export function createRegistry(config) {
     // owner is walked, never refreshed, so a child under a lazily refreshed computed that no queued effect
     // owns keeps mark order (Q4, C3). A throwing owner (Q2): its error is recorded as its own flush error and
     // its QUEUED cleared as in the entry catch; the child's entry continues. A child whose cleanup throws
-    // fails its owner's run and stays live (LEDGER #56, E3). An owner can run ahead of an unrelated effect
+    // fails its owner's run but is itself disposed (1.6.2). An owner can run ahead of an unrelated effect
     // queued before it (LEDGER #111 (4), U1). An owner that disposes the child and re-creates it on the
     // freed slot: the F21 test keeps the stale entry from re-running it (LEDGER #35 / F21, Y1 Y2).
     // `node` and `o` are trusted across user code only while their own gen is unchanged (LEDGER #80).
@@ -4193,7 +4385,7 @@ export function createRegistry(config) {
             if (node.gen !== ng) return;
         }
     }
-    // F-LATE-1 (LEDGER #132): 1 while disposeOwned's top-level bracket holds batchDepth at 1, so
+    // F-LATE-1 (LEDGER #132): 1 while cascadeOwned's top-level bracket holds batchDepth at 1, so
     // notSettled() (reset / destroy) sees only batches the user opened. Cold. Declared last (LEDGER #70).
     var cascadeBatch = 0;
     // F-LATE-1 (LEDGER #132): a top-level dispose bracket's closing flush runs with no observer / owner,
@@ -4209,13 +4401,111 @@ export function createRegistry(config) {
             currentOwner = (pw !== null && pw.gen === pwg) ? pw : null;
         }
     }
-    // F-LATE-2 guard: a cleanup or listener that keeps giving the node new links or children made dispose() run without
-    // end. The two walks count their steps and, past 100000 + the pool length when the walk starts, throw instead of hanging.
-    // The node stays live with the rest of its lists, as after a throwing cleanup (#56): dispose it again once the callback
-    // stops. Every throw also takes 1000 steps from each walk still open around it, so within one copy of this module
-    // callbacks that swallow it cannot multiply nested walks: after about 100 swallowed throws (more with a larger pool) the outer walk throws too, healthy
-    // or not. A single callback that adds more than the bound also throws. Cold, declared last (LEDGER #70).
-    function throwWalkCycle() { walkDebt += 2000; throw new Error("CycleError: dispose did not settle (a cleanup or listener keeps adding dependencies or children to the node)"); }
+    // DEAD AT ENTRY (1.6.2), see enterDeath / teardown. dyingHead: nodes whose teardown a stack overflow cut
+    // short (chained by nextFree). Resumed by finishDying at the next dispose with no teardown open and in
+    // reset(); snapshot() refuses until then. dyingCount: nodes entered (enterDeath) and not finished yet.
+    // tdWalks: open teardowns of this registry; tdSeq: nodeSeq when the outermost one began. Cold. Declared
+    // last (LEDGER #70).
+    var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;
+    /**
+     * What a disposal throws: one error as itself, several as one AggregateError in throw order. A
+     * stack overflow among them rides along as `cause`, so throwComputedError recognises the combined
+     * error and does not keep it cached. Errors are stored by index everywhere in a teardown, never with
+     * push(): near the stack limit that call can throw and lose the error.
+     * @private
+     */
+    function teardownError(errs) {
+        if (errs.length === 1) return errs[0];
+        let o = null;
+        for (let i = 0; i < errs.length && o === null; i++) {
+            try { o = overflowIn(errs[i]); } catch { o = null; }   // a user error's own accessor may throw
+        }
+        return o === null
+            ? new AggregateError(errs, "dispose: cleanups or listeners threw")
+            : new AggregateError(errs, "dispose: cleanups or listeners threw", { cause: o });
+    }
+    /**
+     * The engine's stack overflow in an error: the error itself, or the `cause` of an AggregateError;
+     * null if there is none. Property reads only, never instanceof; they may run user getters. @private
+     */
+    function overflowIn(v) {
+        if (v === null || typeof v !== "object") return null;
+        const k = v.constructor, w = k === AggregateError ? v.cause : v;
+        return w !== null && typeof w === "object" && (w === v ? k : w.constructor) === RangeError &&
+            (w.message === "Maximum call stack size exceeded" || w.message === "Maximum call stack size exceeded.") ? w : null;
+    }
+    /** Add the CycleError of a tripped limit (see teardown), unless it is already the last error. @private */
+    function tripError(errs) {
+        if (errs !== null) {
+            try { if (errs[errs.length - 1] instanceof WalkCycleError) return errs; } catch {}   // a thrown Proxy's getPrototypeOf trap threw: not ours
+        }
+        const e = new WalkCycleError("CycleError: dispose did not settle (a cleanup or listener keeps adding children to the node)");
+        if (errs === null) return [e];
+        errs[errs.length] = e;
+        return errs;
+    }
+    /**
+     * Own cleanups of a dying node: each runs, whatever the others throw (a re-run drops the later ones,
+     * runOwnCleanup). Bit 512 is set before the first call, so a resumed walk never runs them again.
+     * Gen-safe observer / owner restore as there (S10, #30). Returns the errors.
+     * @private
+     */
+    function runDyingCleanup(node, errs) {
+        const cleanup = node.cleanupFn;
+        const po = currentObserver, pg = po !== null ? po.gen : 0;
+        const pw = currentOwner, pwg = pw !== null ? pw.gen : 0;
+        node.revertEpoch |= 512;
+        node.cleanupFn = undefined;
+        currentObserver = null;
+        currentOwner = null;
+        try {
+            if (typeof cleanup === "function") cleanup();
+            else for (let i = 0; i < cleanup.length; i++) {
+                const fn = cleanup[i];
+                try { fn(); } catch (e) {
+                    if (errs === null) errs = [e]; else errs[errs.length] = e;
+                }
+            }
+        } catch (e) {
+            if (errs === null) errs = [e]; else errs[errs.length] = e;
+        } finally {
+            currentObserver = (po !== null && po.gen === pg) ? po : null;
+            currentOwner = (pw !== null && pw.gen === pwg) ? pw : null;
+        }
+        return errs;
+    }
+    /**
+     * The node of a handle whose disposal is running: a handle from before it (one gen behind) or a
+     * descriptor minted during it. undefined for any other handle. @private
+     */
+    function dyingNode(handle) {
+        if (handle == null) return undefined;
+        const node = handle[NODE_PTR];
+        if (node === undefined || node.flags !== 256 /* FLAG_DYING */) return undefined;
+        const g = handle[NODE_GEN];
+        return g === node.gen || ((g + 1) | 0) === node.gen ? node : undefined;
+    }
+    /**
+     * Resume every teardown a stack overflow cut short. One that overflows again goes back on the
+     * list; only the entries present at the start are tried, and an overflow at teardown's entry
+     * ends the pass. Adds every error to `errs` and returns it.
+     * @private
+     */
+    function finishDying(errs) {
+        let left = 0;
+        for (let n = dyingHead; n !== null; n = n.nextFree) left++;
+        while (left-- > 0 && dyingHead !== null) {
+            const n = dyingHead;
+            dyingHead = n.nextFree;
+            n.nextFree = null;
+            try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry
+                if (n.nextFree === null && dyingHead !== n) { n.nextFree = dyingHead; dyingHead = n; }
+                if (errs === null) errs = [e]; else errs[errs.length] = e;
+                return errs;
+            }
+        }
+        return errs;
+    }
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to
@@ -4229,7 +4519,12 @@ export function createRegistry(config) {
 // -----------------------------------------------------------------
 
 var defaultRegistry = createRegistry();
-var walkDebt = 0;   // F-LATE-2 guard: shared by every registry of this module copy (a callback may dispose across registries); declared last
+// 1.6.2: the limit of a disposal that keeps creating nodes (see teardown), shared by every registry of this
+// module copy, because a callback may dispose in another one. tdOpen: teardowns open now. tdBudget: nodes the
+// rest of the operation may create before new ones are freed without their cleanups. tdFresh: 0 = the next
+// teardown starts a new operation and charges the budget; the end of a flush sets it (flushEffects).
+var tdOpen = 0, tdFresh = 0, tdBudget = 0;
+class WalkCycleError extends Error {}   // a class of its own only so that tripError recognises it
 
 export function setDefaultRegistry(registry) {
     defaultRegistry = registry;
@@ -4277,9 +4572,10 @@ export function createScope(fn) {
  * Return the currently-active owner as an opaque, gen-stamped handle
  * (undefined if outside any effect/computed body). Pass to
  * {@link runWithOwner} to re-enter the captured lifecycle scope. The handle
- * is safe to hold across async boundaries: it goes STALE when the captured
- * owner is disposed and the pool slot is recycled, and stale handles
- * degrade to rooted execution rather than adopting into a stranger.
+ * is safe to hold across async boundaries: it goes STALE once the captured
+ * owner is disposed, and stale handles degrade to rooted execution rather than
+ * adopting into a stranger. While the owner is being disposed runWithOwner
+ * still adopts; the child is disposed with the owner.
  */
 export function getOwner() {
     return defaultRegistry.getOwner();

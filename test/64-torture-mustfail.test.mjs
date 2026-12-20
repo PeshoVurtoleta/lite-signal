@@ -94,15 +94,17 @@ const A_DISC = '        if (e === undefined) return;\n        const po = current
 // kind -> list of [anchor, replacement] pairs; every anchor must occur exactly once in the kernel.
 // slow / lslow / val verbatim from the b61 qa recipe; slow re-anchored on 29731ff9 (b230 U3-PIN: F-b224-1 ALL3x split the
 // scope pin into its own `scopePinHead` arm, so the free-list push now follows that arm; same hunk, same 1-in-1000 skip).
+// 1.6.2: all three re-anchored on 4f6a61f2 from disposeNode to teardown: slow in the epilogue's free-list arm, lslow in the sub-link loop, val in the
+// epilogue's field clear; same skips, same signatures.
 const MUTANTS = {
-    slow: [['            scopePinHead = node;\n        } else {\n            node.nextFree = freeNodeHead;',
-        '            scopePinHead = node;\n        } else if ((statTotalDisposals % 1000) !== 999) {\n' +
-            '            node.nextFree = freeNodeHead;']],
-    lslow: [['            sLink.nextFree = freeLinkHead;\n            freeLinkHead = sLink;\n',
-        '            if ((statTotalDisposals % 1000) !== 999) { sLink.nextFree = freeLinkHead;\n' +
-            '            freeLinkHead = sLink; }\n']],
-    val: [['        node.schedulerThunk = undefined;  // drop closure; recycle rebuilds it\n        node.value = undefined;\n',
-        '        node.schedulerThunk = undefined;  // drop closure; recycle rebuilds it\n']],
+    slow: [['                    scopePinHead = n;\n                } else {\n                    n.nextFree = freeNodeHead;',
+        '                    scopePinHead = n;\n                } else if ((statTotalDisposals % 1000) !== 999) {\n' +
+            '                    n.nextFree = freeNodeHead;']],
+    lslow: [['                    l.nextFree = freeLinkHead;\n                    freeLinkHead = l;\n',
+        '                    if ((statTotalDisposals % 1000) !== 999) { l.nextFree = freeLinkHead;\n' +
+            '                    freeLinkHead = l; }\n']],
+    val: [['                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one\n                n.value = undefined;\n',
+        '                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one\n']],
     // b72 recipe (.handoff/b72-evidence/t64/teeth.mjs); rate 1 per 20 calls since b123.
     aset: [[A_SET, '            ' + LEAK + A_SET]],
     aun: [[A_UN, A_UN + '        ' + LEAK]],

@@ -231,17 +231,42 @@ describe('P14 capacity boundary N-1 / N / N+1 (throw policy)', () => {
 });
 
 const GENS = [-1, 0, -0, 2 ** 30, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 1, 2 ** 32, 2 ** 53 - 1, 2 ** 53, -(2 ** 31)];
-describe('P15 gen matrix: stale off() captured at gen V, slot re-seated across (V+1)|0', () => {
+// 1.6.2 (dispose redesign, design 1 / 3): a disposal bumps gen twice, at entry (every handle is stale from there on) and in the epilogue
+// (a descriptor minted while the node was dying must not fit the slot's next resident). 1.6.1: one bump, (V + 1) | 0.
+// A stale off() is called at every gen it can meet: while the node is dying (bump), on the next resident (bump twice), and on a resident
+// forced to the value between the two.
+const bump = (g) => (g + 1) | 0;
+describe('P15 gen matrix: stale off() captured at gen V, slot re-seated across two bumps', () => {
     for (const V of GENS) {
         it('V = ' + (Object.is(V, -0) ? '-0' : String(V)), () => {
             const r = mk(); const lc = lcOf(r);
             const s0 = r.signal(0); const n = nodeOf(s0); r.dispose(s0); n.gen = V;
             const s1 = reuse(r, n); assert.ok(Object.is(s1[genSym(s1)], V), 'precondition: handle stamped with V');
-            const c1 = counter(); const off1 = r.observeObservers(s1, { onConnect: c1.f });
+            const c1 = counter(); const off1 = r.observeObservers(s1, { onConnect: c1.f }), off1b = r.observeObservers(s1, { onConnect: c1.f });
             r.dispose(s1); assert.equal(lc(), 0);
-            assert.equal(n.gen, (V + 1) | 0);
+            assert.equal(n.gen, bump(bump(V)));
             const s2 = reuse(r, n); const c2 = counter(); r.observeObservers(s2, { onConnect: c2.f });
             off1(); assert.equal(lc(), 1, 'stale off() across the wrap dropped the stranger');
+            readThenStop(r, s2); assert.deepEqual([c1.n, c2.n], [0, 1]);
+            r.dispose(s2); assert.equal(lc(), 0); n.gen = bump(V);
+            const s3 = reuse(r, n); assert.equal(s3[genSym(s3)], bump(V), 'precondition: resident at the gen between the bumps');
+            const c3 = counter(); r.observeObservers(s3, { onConnect: c3.f });
+            off1b(); off1(); assert.equal(lc(), 1, 'stale off() dropped the stranger at the gen between the bumps');
+            readThenStop(r, s3); assert.deepEqual([c1.n, c2.n, c3.n], [0, 1, 1]);
+            r.destroy();
+        });
+        // The gen stamp alone protects here: the registration is still live while the node is dying (hooks are dropped in the epilogue,
+        // LEDGER #40), so an off() without the stamp would unlink the entry itself (lc 0 inside).
+        it('V = ' + (Object.is(V, -0) ? '-0' : String(V)) + ', off() called while the node is dying', () => {
+            const r = mk(); const lc = lcOf(r);
+            const s0 = r.signal(0); const n = nodeOf(s0); r.dispose(s0); n.gen = V;
+            const s1 = reuse(r, n); const c1 = counter(); const off1 = r.observeObservers(s1, { onConnect: c1.f });
+            const inside = []; const quiet = r.onGraphMutation((op) => { if (op === 2) { off1(); inside.push(n.gen, lc()); } });
+            r.dispose(s1); quiet();
+            assert.deepEqual(inside, [bump(V), 1], '[gen, lc] inside the disposal');
+            assert.equal(lc(), 0); assert.equal(n.gen, bump(bump(V)));
+            const s2 = reuse(r, n); const c2 = counter(); r.observeObservers(s2, { onConnect: c2.f });
+            off1(); assert.equal(lc(), 1);
             readThenStop(r, s2); assert.deepEqual([c1.n, c2.n], [0, 1]);
             r.destroy();
         });
@@ -254,27 +279,43 @@ describe('P15 gen matrix: stale off() captured at gen V, slot re-seated across (
         assert.equal(lc(), 0);
         r.destroy();
     });
-    it('real wrap crossing: start gen 2^31-3, 6 dispose/reuse generations, every stale off replayed each step', () => {
+    // Two starts: an odd gen crosses the wrap at the entry bump, an even one at the epilogue bump. 1.6.1: one step per generation
+    // (2147483645, 2147483646, 2147483647, -2147483648, ...). Every even generation also calls its own off() inside the disposal.
+    for (const [from, gens, dying] of [
+        [2 ** 31 - 3, [2147483645, 2147483647, -2147483647, -2147483645, -2147483643, -2147483641],
+            [2147483646, -2147483648, -2147483646, -2147483644, -2147483642, -2147483640]],
+        [2 ** 31 - 4, [2147483644, 2147483646, -2147483648, -2147483646, -2147483644, -2147483642],
+            [2147483645, 2147483647, -2147483647, -2147483645, -2147483643, -2147483641]],
+    ])
+    it('real wrap crossing: start gen ' + from + ', 6 dispose/reuse generations, every stale off replayed each step and inside each disposal', () => {
         const r = mk(); const lc = lcOf(r);
-        const s0 = r.signal(0); const n = nodeOf(s0); r.dispose(s0); n.gen = 2 ** 31 - 3;
-        const offs = []; const seen = [];
+        const s0 = r.signal(0); const n = nodeOf(s0); r.dispose(s0); n.gen = from;
+        const offs = []; const seen = [], between = []; let watching = false;
+        r.onGraphMutation((op) => {
+            if (op !== 2 || !watching) return;
+            between.push(n.gen);
+            for (let j = 0; j < offs.length - (offs.length & 1 ? 0 : 1); j++) offs[j]();
+            assert.equal(lc(), 1, 'inside the disposal, gen ' + n.gen);
+        });
         for (let k = 0; k < 6; k++) {
             const s = reuse(r, n); seen.push(n.gen); const c = counter();
             offs.push(r.observeObservers(s, { onConnect: c.f }));
             for (let j = 0; j < offs.length - 1; j++) offs[j]();
             assert.equal(lc(), 1, 'gen ' + n.gen);
             readThenStop(r, s); assert.equal(c.n, 1);
-            r.dispose(s); assert.equal(lc(), 0);
+            watching = true; r.dispose(s); watching = false; assert.equal(lc(), 0);
         }
-        assert.deepEqual(seen, [2147483645, 2147483646, 2147483647, -2147483648, -2147483647, -2147483646]);
+        assert.deepEqual(seen, gens);
+        assert.deepEqual(between, dying);
         r.destroy();
     });
-    it('ADVERSARIAL (characterization, not a gate): 2^32-recycle ABA -- stale off() whose gen equals the resident\'s', (t) => {
+    // Two bumps per disposal: the alias comes after 2^31 disposals of one slot (1.6.1: 2^32).
+    it('ADVERSARIAL (characterization, not a gate): 2^31-recycle ABA -- stale off() whose gen equals the resident\'s', (t) => {
         const r = mk(); const lc = lcOf(r);
         const s1 = r.signal(0); const n = nodeOf(s1); const g = n.gen;
         const off1 = r.observeObservers(s1, { onConnect: () => {} });
         r.dispose(s1);
-        const s2 = reuse(r, n); n.gen = g; s2[genSym(s2)] = g;          // simulate 2^32 recycles: gen aliases
+        const s2 = reuse(r, n); n.gen = g; s2[genSym(s2)] = g;          // simulate 2^31 recycles: gen aliases
         r.observeObservers(s2, { onConnect: () => {} });
         off1();
         t.diagnostic('ABA: lc after aliased stale off = ' + lc() + ' (1 = guarded, 0 = aliased; same 32-bit limit as liveNode)');

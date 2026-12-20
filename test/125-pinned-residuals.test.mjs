@@ -1,7 +1,7 @@
 // 125-pinned-residuals.test.mjs -- b230 U3 B2 (F-b224-1 ALL3x pinned-slot fix): behaviour rows, Part 2 (Part 1 = test/124).
 // Families: A-R1-{HAZ1,FIRST,NEST,UNWIND,UDESTROY}; A-ARM-THROW-{RE,RC,FE,FC}; A-ARM-RESET (+ ZEROARM controls); A-L34 (+ honest
-// A-L34-LATCH, no teeth claimed); A-KNOWN-{L6,L21,L21B,L22,L24,L37,L38,R1CAV,R1CAP}; L7 FIXED (1.6.1, same describe); A-INSTR-{O1,O1c,O1f} + firing controls;
-// reach rows for B1's CTLX-NOLOOP / CTLX-NOPAIR / CTLR1D / CTLR1{RE,RC,FE,FC}; A-RETAIN. A-ZGC lives in fixtures/b228/gc-child.mjs
+// A-L34-LATCH, no teeth claimed); A-KNOWN-{L21,L21B,L22,L24,L37,L38,R1CAV,R1CAP}; L6 / L7 FIXED (1.6.2 / 1.6.1, same describe); A-INSTR-{O1,O1c,O1f} + firing controls;
+// reach rows for CTLREENTER (instr.mjs) and B1's CTLR1D / CTLR1{RE,RC,FE,FC}; A-RETAIN. A-ZGC lives in fixtures/b228/gc-child.mjs
 // (a --expose-gc --single-threaded child; spawned by the last describe here).
 // Oracle: EXP below = the b229 U2 outputs on the coded build (.handoff/b228/u2/out/{probes,new}/*.jsonl, run from the research probes
 // on 84068786; the live text 29731ff9 differs only in comments), embedded verbatim by .handoff/b230/u3b2/gen.mjs; the drivers in
@@ -10,10 +10,10 @@
 // LS_ENGINE (abs path; its Watch.js beside it), default ../Signal.js. Instrumented rows (A-INSTR, controls, UNDERLYING Ic rows) build
 // on the engine text through count-checked anchors: a build whose anchors moved (the before build b5289277) FAILS by anchor miss
 // -- that is not teeth, it is the reason those rows are red on before.
-// b231 triage (orchestrator; probes in .handoff/b231/triage/, table TRIAGE-b231.md): D1 unwind FE / FC grow 2048 / 2000 = harness shape, not a pin
-// (coded pins == unpins, hw 1; the residue is the owned child whose cleanup threw, identical on before). D3 / D4 / D5 / D6 accepted as measured
+// b231 triage (orchestrator; probes in .handoff/b231/triage/, table TRIAGE-b231.md): D1 unwind FE / FC grow 2048 / 2000 = not a pin
+// (coded pins == unpins, hw 1) but the owned child whose cleanup threw (#56); 1.6.2 disposes it (R-1): 1024 / 0. D3 / D4 / D5 / D6 accepted as measured
 // (CTLR7 teeth = leak counters, not O1; fclear only where the moved slot is QUEUED-resident). D2 (CTLR1D no flip) -> U4 battery. D7 / D8 / R1CAP-R1CAV fixed
-// in b231. Revert mismatches: unwind CYC / throw active 1024 (before 1023) is R7a (coded + CTLR7 reads 1023); A-ARM-RESET coded rows red on before = teeth.
+// in b231. Revert mismatch: A-ARM-RESET coded rows red on before = teeth.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { join, dirname } from "node:path";
@@ -28,6 +28,12 @@ const ENG = process.env.LS_ENGINE || join(HERE, "..", "Signal.js");
 // F-LATE-1 re-pin (1.6.1, LEDGER #132, landed 04a4fde3, Q3 (a) / Q13 (a) ruled): EXP.nest -> the landed log order, every other field
 // equal (base cb17aa7c rows byte-equal to the old literal). The computed re-run's cascade now runs at depth 0 as a batch, so the
 // cleanup's write (w) only queues and E2 runs once in the bracket's closing flush, after Y:created ("E2:1" moved; nowrite rows unchanged).
+// 1.6.2 re-pin (dispose redesign, dead at entry; old values = 1.6.1). R-1: a disposal finishes whatever a cleanup throws.
+// - haz1 / first, fill rows under "throw": after 1022 (1023). C1's cleanup throws the CapacityError of Y's create; C1 was left live (#56).
+// - unwind FE / FC: the throwing child dies with its one run: active 0 (2000 leaked), grow pool 1024 (2048, missTop 4 -> 0), "throw" runs all
+//   2000 iterations (CapacityError at 1021 on the leaked nodes; arm / hand-out / pin counts follow the iterations).
+// - unwind CYC: no retries left to cap, so no CycleError (R-7's limit of 500000 new nodes is far away): see unwindRows. active 0 (206000).
+// - locals L6-OP2: fixed, see "L6 FIXED".
 const EXP = {
   "haz1": [
     {"row":"haz1/effect/fill/Z/grow","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1022,"pool":1280,"ps":null},
@@ -38,12 +44,12 @@ const EXP = {
     {"row":"haz1/computed/fill/noZ/grow","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | Y:run | Y:created | R:undefined | --after | Y:cleanup | Y:disposed-by-test","after":1022,"pool":1280,"ps":null},
     {"row":"haz1/computed/nofill/Z/grow","before":{"active":4,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | R:undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":2,"pool":1024,"ps":null},
     {"row":"haz1/computed/nofill/noZ/grow","before":{"active":4,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | Y:run | Y:created | R:undefined | --after | Y:cleanup | Y:disposed-by-test","after":2,"pool":1024,"ps":null},
-    {"row":"haz1/effect/fill/Z/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | --after","after":1023,"pool":1024,"ps":null},
-    {"row":"haz1/effect/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | --after","after":1023,"pool":1024,"ps":null},
+    {"row":"haz1/effect/fill/Z/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | --after","after":1022,"pool":1024,"ps":null},
+    {"row":"haz1/effect/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | --after","after":1022,"pool":1024,"ps":null},
     {"row":"haz1/effect/nofill/Z/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
     {"row":"haz1/effect/nofill/noZ/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | Y:run | Y:created | --after | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
-    {"row":"haz1/computed/fill/Z/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | R:undefined | --after","after":1023,"pool":1024,"ps":null},
-    {"row":"haz1/computed/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | R:undefined | --after","after":1023,"pool":1024,"ps":null},
+    {"row":"haz1/computed/fill/Z/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | R:undefined | --after","after":1022,"pool":1024,"ps":null},
+    {"row":"haz1/computed/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | R:undefined | --after","after":1022,"pool":1024,"ps":null},
     {"row":"haz1/computed/nofill/Z/throw","before":{"active":4,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | R:undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":2,"pool":1024,"ps":null},
     {"row":"haz1/computed/nofill/noZ/throw","before":{"active":4,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | R:0 | C1:cleanup | X:disposed | Y:run | Y:created | R:undefined | --after | Y:cleanup | Y:disposed-by-test","after":2,"pool":1024,"ps":null}
   ],
@@ -56,12 +62,12 @@ const EXP = {
     {"row":"first/computed/fill/noZ/grow","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":1022,"pool":1280,"ps":null},
     {"row":"first/computed/nofill/Z/grow","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
     {"row":"first/computed/nofill/noZ/grow","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
-    {"row":"first/effect/fill/Z/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1023,"pool":1024,"ps":null},
-    {"row":"first/effect/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1023,"pool":1024,"ps":null},
+    {"row":"first/effect/fill/Z/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1022,"pool":1024,"ps":null},
+    {"row":"first/effect/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":"CapacityError","touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1022,"pool":1024,"ps":null},
     {"row":"first/effect/nofill/Z/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
     {"row":"first/effect/nofill/noZ/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
-    {"row":"first/computed/fill/Z/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1023,"pool":1024,"ps":null},
-    {"row":"first/computed/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1023,"pool":1024,"ps":null},
+    {"row":"first/computed/fill/Z/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1022,"pool":1024,"ps":null},
+    {"row":"first/computed/fill/noZ/throw","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | rv=undefined | --after","after":1022,"pool":1024,"ps":null},
     {"row":"first/computed/nofill/Z/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | rv=undefined | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null},
     {"row":"first/computed/nofill/noZ/throw","before":{"active":3,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"C1:cleanup | X:disposed | Y:run | Y:created | rv=undefined | --after | Y:cleanup | Y:disposed-by-test","after":1,"pool":1024,"ps":null}
   ],
@@ -79,32 +85,32 @@ const EXP = {
     {"row":"unwind/none/grow","iters":2000,"err":null,"events":0,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/RE/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/RC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
-    {"row":"unwind/FE/grow","iters":2000,"err":null,"events":2000,"pool":2048,"active":2000,"ps":null},
-    {"row":"unwind/FC/grow","iters":2000,"err":null,"events":2000,"pool":2048,"active":2000,"ps":null},
-    {"row":"unwind/CYC/grow","iters":2000,"err":null,"events":2000,"pool":206080,"active":206000,"ps":null},
+    {"row":"unwind/FE/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
+    {"row":"unwind/FC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
+    {"row":"unwind/CYC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/DESTROY/grow","iters":2000,"err":null,"events":1,"pool":256,"active":0,"ps":null},
     {"row":"unwind/none/throw","iters":2000,"err":null,"events":0,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/RE/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/RC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
-    {"row":"unwind/FE/throw","iters":1021,"err":"CapacityError","events":1022,"pool":1024,"active":1024,"ps":null},
-    {"row":"unwind/FC/throw","iters":1021,"err":"CapacityError","events":1022,"pool":1024,"active":1024,"ps":null},
-    {"row":"unwind/CYC/throw","iters":9,"err":"cleanups threw before the body could run","events":9,"pool":1024,"active":1024,"ps":null},
+    {"row":"unwind/FE/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
+    {"row":"unwind/FC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
+    {"row":"unwind/CYC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":null},
     {"row":"unwind/DESTROY/throw","iters":2000,"err":null,"events":1,"pool":256,"active":0,"ps":null}
   ],
   "unwindIc": [
     {"row":"unwind/none/grow","iters":2000,"err":null,"events":0,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{},"armMv":{},"missTop":0,"handouts":6000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/RE/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/RC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
-    {"row":"unwind/FE/grow","iters":2000,"err":null,"events":2000,"pool":2048,"active":2000,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000,"firstRunCleanupE":2000},"armMv":{},"missTop":4,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
-    {"row":"unwind/FC/grow","iters":2000,"err":null,"events":2000,"pool":2048,"active":2000,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":2000,"firstRunCleanupC":2000},"armMv":{},"missTop":4,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
-    {"row":"unwind/CYC/grow","iters":2000,"err":null,"events":2000,"pool":206080,"active":206000,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":4000,"firstRunCleanupE":4000},"armMv":{},"missTop":801,"handouts":212000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
+    {"row":"unwind/FE/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000,"firstRunCleanupE":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
+    {"row":"unwind/FC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":2000,"firstRunCleanupC":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
+    {"row":"unwind/CYC/grow","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000,"firstRunCleanupE":2000},"armMv":{},"missTop":0,"handouts":2010000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/DESTROY/grow","iters":2000,"err":null,"events":1,"pool":256,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":1},"armMv":{"rerunCleanupComputed":1},"missTop":1,"handouts":6002,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/none/throw","iters":2000,"err":null,"events":0,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{},"armMv":{},"missTop":0,"handouts":6000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/RE/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/RC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
-    {"row":"unwind/FE/throw","iters":1021,"err":"CapacityError","events":1022,"pool":1024,"active":1024,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":1022,"firstRunCleanupE":1022},"armMv":{},"missTop":1,"handouts":5109,"releases":0,"released":0,"pins":1021,"unpins":1021,"hw":1,"ce":1}},
-    {"row":"unwind/FC/throw","iters":1021,"err":"CapacityError","events":1022,"pool":1024,"active":1024,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":1022,"firstRunCleanupC":1022},"armMv":{},"missTop":1,"handouts":5109,"releases":0,"released":0,"pins":1021,"unpins":1021,"hw":1,"ce":1}},
-    {"row":"unwind/CYC/throw","iters":9,"err":"cleanups threw before the body could run","events":9,"pool":1024,"active":1024,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":19,"firstRunCleanupE":19},"armMv":{},"missTop":1,"handouts":1051,"releases":0,"released":0,"pins":9,"unpins":9,"hw":1,"ce":1}},
+    {"row":"unwind/FE/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000,"firstRunCleanupE":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
+    {"row":"unwind/FC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":2000,"firstRunCleanupC":2000},"armMv":{},"missTop":0,"handouts":10000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
+    {"row":"unwind/CYC/throw","iters":2000,"err":null,"events":2000,"pool":1024,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupEffect":2000,"firstRunCleanupE":2000},"armMv":{},"missTop":0,"handouts":2010000,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}},
     {"row":"unwind/DESTROY/throw","iters":2000,"err":null,"events":1,"pool":256,"active":0,"ps":{"viol":0,"violSites":{},"violC":0,"violCSites":{},"r1aDo":0,"r1aOwn":0,"armE":{"rerunCleanupComputed":1},"armMv":{"rerunCleanupComputed":1},"missTop":1,"handouts":6002,"releases":0,"released":0,"pins":2000,"unpins":2000,"hw":1,"ce":0}}
   ],
   "armreset": [
@@ -175,8 +181,8 @@ const EXP = {
     {"row":"L34/effect/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
     {"row":"L34/computed/rdispose/d0","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
     {"row":"L34/computed/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L6-OP2/signal","pol":"grow","err":null,"yv":7,"activeDelta":0,"defect":false,"log":"hook:x-re-disposed,y-created","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L6-OP2/effect","pol":"grow","err":null,"yv":7,"activeDelta":0,"defect":false,"log":"hook:x-re-disposed,y-created","stats":{"active":2,"links":0,"pool":1024}},
     {"row":"L7-DW/onDisconnect/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
@@ -200,116 +206,12 @@ const EXP = {
     {"row":"L34/effect/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
     {"row":"L34/computed/rdispose/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
     {"row":"L34/computed/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L6-OP2/signal","pol":"throw","err":null,"yv":7,"activeDelta":0,"defect":false,"log":"hook:x-re-disposed,y-created","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L6-OP2/effect","pol":"throw","err":null,"yv":7,"activeDelta":0,"defect":false,"log":"hook:x-re-disposed,y-created","stats":{"active":2,"links":0,"pool":1024}},
     {"row":"L7-DW/onDisconnect/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"throw","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
-    {"row":"L9-OP4","pol":"throw","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}}
-  ],
-  "noloop": [
-    {"row":"L1-PW","pol":"grow","err":null,"caught":"Error:disc","Y1":true,"Y2":true,"defect":false,"log":"X:0 | D:disposedX | Y:0 | D:set-t | s:onDisconnect-throw | Y:1 | --after | Y:2","stats":{"active":5,"links":2,"pool":1024}},
-    {"row":"L34/effect/call/d0","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/call/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/effect/rdispose/d0","pol":"grow","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":1,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":3,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/computed/rdispose/d0","pol":"grow","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":1,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/computed/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":3,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L7-DW/op4/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"grow","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
-    {"row":"L9-OP4","pol":"grow","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L1-PW","pol":"throw","err":null,"caught":"Error:disc","Y1":true,"Y2":true,"defect":false,"log":"X:0 | D:disposedX | Y:0 | D:set-t | s:onDisconnect-throw | Y:1 | --after | Y:2","stats":{"active":5,"links":2,"pool":1024}},
-    {"row":"L34/effect/call/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/call/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/effect/rdispose/d0","pol":"throw","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":1,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":3,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/computed/rdispose/d0","pol":"throw","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":1,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/computed/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":true,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":false,"activeMid":3,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | --after | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L7-DW/op4/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"throw","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
-    {"row":"L9-OP4","pol":"throw","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}}
-  ],
-  "nopair": [
-    {"row":"L1-PW","pol":"grow","err":null,"caught":"Error:disc","Y1":true,"Y2":true,"defect":false,"log":"X:0 | D:disposedX | Y:0 | D:set-t | s:onDisconnect-throw | Y:1 | --after | Y:2","stats":{"active":5,"links":2,"pool":1024}},
-    {"row":"L34/effect/call/d0","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/call/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/effect/rdispose/d0","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":2,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":4,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/computed/rdispose/d0","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":2,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/computed/rdispose/d1","pol":"grow","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":4,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"grow","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L7-DW/op4/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"grow","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"grow","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
-    {"row":"L9-OP4","pol":"grow","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L1-PW","pol":"throw","err":null,"caught":"Error:disc","Y1":true,"Y2":true,"defect":false,"log":"X:0 | D:disposedX | Y:0 | D:set-t | s:onDisconnect-throw | Y:1 | --after | Y:2","stats":{"active":5,"links":2,"pool":1024}},
-    {"row":"L34/effect/call/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/call/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":4,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/effect/rdispose/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":2,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/effect/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":4,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L34/computed/rdispose/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":2,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
-    {"row":"L34/computed/rdispose/d1","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":true,"yCleanupAtTest":false,"zCleanupAtTest":true,"activeMid":4,"defect":true,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Y:cleanup | --after | Z:cleanup | Y:disposed-by-test","stats":{"active":2,"links":1,"pool":1024}},
-    {"row":"L6-OP2/signal","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L6-OP2/effect","pol":"throw","err":null,"activeDelta":-1,"defect":true,"log":"hook:x-re-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L7-DW/op4/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":false,"defect":true,"log":"X:run | X:re-disposed | Y:0 | --after","stats":{"active":4,"links":0,"pool":1024}},
     {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
@@ -414,8 +316,9 @@ describe("A-ARM-THROW: NON-REGRESSION PIN (BEFORE red = anchor; D-b240-7); teeth
     const got = byPol(unwindRows(Ic.E, Ic), pol).filter((r) => r.row === "unwind/" + F + "/" + pol);
     const want = byPol(EXP.unwindIc, pol).filter((r) => r.row === "unwind/" + F + "/" + pol);
     assert.equal(want.length, 1); assert.equal(want[0].ps.hw, 1); assert.equal(want[0].ps.pins, want[0].ps.unpins);
-    // pool: RE / RC 1024; FE / FC 2048 (grow; the failed first run leaves X alive -- harness shape, active 2000) / CE at 1022 (throw): U2 values, SPEC said 1024
-    assert.equal(want[0].pool, (F === "FE" || F === "FC") ? (pol === "grow" ? 2048 : 1024) : 1024);    assert.deepEqual(got, want);
+    // pool 1024 in every family, as the SPEC said (R-1). 1.6.1: FE / FC grow 2048, the throwing child stayed live (#56)
+    assert.deepEqual([want[0].pool, want[0].active, want[0].iters], [1024, 0, 2000]);
+    assert.deepEqual(got, want);
   });
 });
 
@@ -432,24 +335,26 @@ describe("A-ARM-RESET: reset() / destroy() inside each arm must not zero armDept
 });
 
 // ---------------------------------------------------------------- A-L34 / LATCH / controls
-describe("A-L34: a cleanup re-disposes its owner and creates Y (+ Z): the outer disposeOwned / runCleanup must not run Y / Z", () => {
+describe("A-L34: a cleanup re-disposes its owner and creates Y (+ Z): the outer walk must not run Y / Z", () => {
   for (const pol of POLS) it("rdispose shapes x " + pol + " (4 rows, full tuple; zEarly / yEarly false)", async () => {
     const got = byPol(await localsRows(await eng("")), pol).filter((r) => /^L34\/.*\/rdispose\//.test(r.row));
     const want = byPol(EXP.locals, pol).filter((r) => /^L34\/.*\/rdispose\//.test(r.row));
     assert.equal(want.length, 4); assert.ok(want.every((r) => r.zEarly === false && r.yEarly === false && r.defect === false));
     assert.deepEqual(got, want);
   });
-  it("CTLX-NOLOOP (disposeOwned loop gen test dropped): zEarly 8/8 on the rdispose rows, rows = U2 measured", async () => {
-    const got = (await localsRows(await eng("CTLX-NOLOOP"))).filter((r) => /^L34\//.test(r.row));
-    assert.deepEqual(got, EXP.noloop.filter((r) => /^L34\//.test(r.row)));
-    const rd = got.filter((r) => /rdispose/.test(r.row)); assert.equal(rd.length, 8); assert.equal(rd.filter((r) => r.zEarly === true).length, 8);
-    assert.equal(got.filter((r) => r.yEarly === true).length, 0);
-  });
-  it("CTLX-NOPAIR (disposeNode pair gen test dropped): yEarly 8/8 on the rdispose rows, rows = U2 measured", async () => {
-    const got = (await localsRows(await eng("CTLX-NOPAIR"))).filter((r) => /^L34\//.test(r.row));
-    assert.deepEqual(got, EXP.nopair.filter((r) => /^L34\//.test(r.row)));
-    const rd = got.filter((r) => /rdispose/.test(r.row)); assert.equal(rd.length, 8); assert.equal(rd.filter((r) => r.yEarly === true).length, 8);
-    assert.equal(got.filter((r) => r.zEarly === true).length, 0);
+  // 1.6.2: the owner is dying (dead at entry), so the inner dispose is a no-op and the slot stays taken until the walk's epilogue. The gen tests
+  // that CTLX-NOLOOP (disposeOwned's loop) and CTLX-NOPAIR (disposeNode's own cleanup) dropped are gone from the disposal path. CTLREENTER puts
+  // the 1.6.1 re-entry back without them: the inner dispose finishes P, Y takes its slot and the walk climbs onto Y. It reads Z (ex NOLOOP) and Y
+  // (ex NOPAIR) early; Z dies (activeMid one less), Y stays live. Two climbs per row onto an owner that is not dying (C -> Y, Z -> Y): r1aDo 16.
+  it("CTLREENTER (a dying owner can be disposed again, the walk does not check it): zEarly and yEarly 8/8 on the rdispose rows, the call rows unchanged", async () => {
+    const L = await ieng("Ic", "CTLREENTER"), h0 = ihits().CTLREENTER; L.zero();
+    const got = (await localsRows(L.E)).filter((r) => /^L34\//.test(r.row));
+    const LOG = "C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | Z:cleanup | Y:cleanup | --after | Y:disposed-by-test";
+    assert.deepEqual(got, EXP.locals.filter((r) => /^L34\//.test(r.row)).map((r) => !/rdispose/.test(r.row) ? r :
+      { ...r, zEarly: true, yEarly: true, yCleanupAtTest: false, zCleanupAtTest: false, activeMid: r.activeMid - 1, defect: true, log: LOG }));
+    assert.equal(got.filter((r) => r.zEarly && r.yEarly).length, 8); assert.equal(got.length, 12);
+    assert.equal(ihits().CTLREENTER - h0, 16, "re-entered once per rdispose row (8), L6 row (4) and L7 rdispose row (4)");
+    assert.equal(L.ps().r1aDo, 16, "O1c's climb counter fires, twice per rdispose row");
   });
 });
 describe("A-L34-LATCH (honest row, NO teeth claimed: the effect-handle `Ph()` re-dispose is a latched no-op on every build)", () => {
@@ -460,14 +365,21 @@ describe("A-L34-LATCH (honest row, NO teeth claimed: the effect-handle `Ph()` re
 });
 
 // ---------------------------------------------------------------- A-KNOWN (full measured defect; KNOWN = still defective by design)
-const KNOWN = { L6: /^L6-OP2\//, L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
+const KNOWN = { L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
 describe("A-KNOWN: the user-callback LOCALS holders stay KNOWN (full-output deepEqual of the measured defect)", () => {
   for (const [id, re] of Object.entries(KNOWN)) for (const pol of POLS) it(id + " x " + pol, async () => {
     const want = byPol(EXP.locals, pol).filter((r) => re.test(r.row));
     assert.ok(want.length >= 1);
     assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => re.test(r.row))), want);
   });
-  // L7 FIXED (1.6.1, LEDGER #80 L-7): the dep walk of disposeNode stops when node.gen moved; the 4 rdispose rows flipped on 226df6be
+  // L6 FIXED (1.6.2, LEDGER #80 L-6, KNOWN-BUGS 2.1): the node is dead before op 2 is announced, so the listener's dispose is a no-op and Y gets
+  // another slot. 1.6.1: the outer disposal went on on Y's node (yv undefined, activeDelta -1, defect true).
+  for (const pol of POLS) it("L6 FIXED x " + pol, async () => {
+    const want = byPol(EXP.locals, pol).filter((r) => /^L6-OP2\//.test(r.row));
+    assert.deepEqual(want.map((r) => [r.yv, r.activeDelta, r.defect]), [[7, 0, false], [7, 0, false]]);
+    assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => /^L6-OP2\//.test(r.row))), want);
+  });
+  // L7 FIXED (1.6.1, LEDGER #80 L-7; 1.6.2: by the same dead-at-entry rule): the 4 rdispose rows flipped on 226df6be
   // (Y1 true, defect false, 1 link), the 4 call rows are unchanged. Gate with the control: test/146.
   for (const pol of POLS) it("L7 FIXED x " + pol, async () => {
     const want = byPol(EXP.locals, pol).filter((r) => /^L7-DW\//.test(r.row));
@@ -591,7 +503,7 @@ describe("A-INSTR firing controls (grow; census regr + scope + r1c = 40 shapes):
     assert.ok(ihits()[c] > h0, c + " plant executed");
     assert.deepEqual(fired, want);
   });
-  it("CTLR0c (disposeNode's flushCur null dropped), O1f: fclear 1 on the 6 QUEUED-resident routes x 2 policies, fclearMv 1 on the 24 moved-gen rows", async () => {
+  it("CTLR0c (enterDeath's flushCur null dropped), O1f: fclear 1 on the 6 QUEUED-resident routes x 2 policies, fclearMv 1 on the 24 moved-gen rows", async () => {
     const L = await ieng("If", "CTLR0c"); const h0 = ihits().CTLR0c, fc = [], mv = [];
     for (const r of SCHED_ROWS) { L.zero(); schedRow(L.E, r.route, r.kind, r.pol, r.noThrow); const t = L.ps(); if (t.fclear) fc.push(r.id + ":" + t.fclear); if (t.fclearMv) mv.push(r.id + ":" + t.fclearMv); }
     assert.ok(ihits().CTLR0c > h0);

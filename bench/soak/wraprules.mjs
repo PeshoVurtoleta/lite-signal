@@ -65,6 +65,8 @@ const TWO32 = 4294967296;
  * recycles of one slot (W3), nodeSeq by signal()+dispose() (W4; the same drive crosses statTotalAllocations
  * and statTotalDisposals, F19, so W5[nodeSeq] carries the create+dispose class) and evalCount by effect body
  * runs. opsDriven counts the driving ops, not the counter's internal value.
+ * gen since 1.6.2: a disposal bumps it twice, so 2^32 - 1 recycles (+ the stale handle's own disposal) are two full
+ * cycles and still land W3 exactly on the stale handle's gen; the first such match is already at 2^31 disposals.
  */
 export const WRAP_TARGETS = deepFreeze({
     W1: { globalVersion: TWO31 + 1000 },

@@ -1,713 +1,1515 @@
 /**
- * F-LATE-2 (LEDGER #143, 1.6.1): the dispose walk guard. Written from SPEC Behaviour B1-B6 and the control, not from the engine code.
+ * The limit of a disposal that never settles (R-2 / R-7, 1.6.2; replaces the F-LATE-2 walk guard of 1.6.1, LEDGER #143).
  *
- * Oracles (no value is copied from a run of the guarded engine):
- *   - B1: a walk takes at most 100000 + P steps, P = pool length at walk start (stats().linkPoolPopulation / nodePoolPopulation); the next
- *     step throws MSG. With one callback per step the number of callbacks is therefore exactly 100000 + P (low-bound copy: 2000 + P).
- *   - B2: state after the throw == state after the same program whose callback throws at round 5 (the #56 case, mode "boom").
- *   - B3: a throw takes 1000 steps (low-bound copy: 20 steps = 40 units, the walk counts by 2) from every open walk. An outer walk whose
- *     first callback swallows T throws is at step 2 with budget (B - 20 T): it throws at step 2 iff 2 > B - 20 T, B = 2000 + P,
- *     i.e. iff 20 T > 1998 + P. (Real bound: 1000 T > 99998 + P; with the default pools (4096 links / 1024 nodes): dep walk 104 pass, 105 throw; child walk
- *     101 pass, 102 throw.)
- *   - B4/B6: a walk that stays inside the bound, and everything below it, equals the CONTROL = the live text with both guard lines removed.
- *   - B5: one callback that gives the node 150000 links / children does throw.
- * Mutants: [edit of the low-bound copy, killing row]. The runner returns the names of the failing rows of a named row set on a text.
- * NODE-ORDER: every row loads its own module instance (a unique comment line), so the module counter starts at 0 in each row.
+ * The rule, and where every number below comes from:
+ *   - The budget of one operation is B = LIMIT + P new nodes: LIMIT = 500000, P = length of the node pool when its first teardown begins. All
+ *     teardowns of the operation share it, in every registry of the module; a new operation gets a new one.
+ *   - A disposal looks at x = nodes created since the outermost open teardown of its registry began. x > B: the next node that was born in that
+ *     window goes without its cleanups, with one CycleError. Older nodes keep their cleanups. x <= 1000 is always exempt.
+ *   - LIMIT nodes later (x > B + LIMIT) such nodes also go without graph events and onDisconnect. Until then the events stay paired.
+ *   So a cleanup that adds k nodes per run runs floor(B / k) + 1 times. The low copy has LIMIT = 5000: B = 6024 in a registry of 1024 nodes.
+ *
+ * Controls: NOLIMIT (the low copy without the two limit checks) never ends: every runaway program reaches the cap of its own counter. All programs
+ * are cut by such a counter, never by a timeout, so an engine without the limit makes rows red, not the suite hang. Mutants at the end.
+ * LS_ENGINE=<Signal.js> runs the rows on another build (fixtures/dispose/kit.mjs); the control and the mutants are then left out: their anchors
+ * belong to this engine. On 1.6.1 the rows of "runaway programs" are red: many of them never ended there (reset() among them).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { CYCLE, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
-const ENGINE = readFileSync(new URL("../Signal.js", import.meta.url), "utf8");
-const WATCH_LINE = 'export {watch, when, whenAsync} from "./Watch.js";';
-const MSG = "CycleError: dispose did not settle (a cleanup or listener keeps adding dependencies or children to the node)";
+const LOW_TEXT = lowered(TEXT), LOW = await load(LOW_TEXT);
+const CHECK_CHILD = "((tdBudget - x) | 0) < 0) { mute = c;", CHECK_TOP = "((tdBudget - x) | 0) < 0) mute = n;";
+const ROWS = new Map(); // name -> { want, program, M }
+const row = (name, want, program) => {
+    assert.ok(!ROWS.has(name));
+    ROWS.set(name, { want, program, M: LOW });
+};
+const rowReal = (name, want, program) => {
+    assert.ok(!ROWS.has(name));
+    ROWS.set(name, { want, program, M: REAL });
+}; // at the limit as shipped
 
-// ---- text edits: exactly one match, or the test fails ---------------------------------------------------------------------------------------
-function rep(t, from, to, n = 1) {
-    const p = t.split(from);
-    assert.equal(p.length, n + 1, "anchor matched " + (p.length - 1) + " times (want " + n + "): " + from.slice(0, 90));
-    return p.join(to);
-}
-let instance = 0;
-const load = (t) => import("data:text/javascript;base64," + Buffer.from(rep(t, WATCH_LINE, "") + "\n// instance " + (++instance), "utf8").toString("base64"));
-
-const DEP_START = "let left = walkDebt + 2 * (100000 + linkPool.length), dLink;";
-const CHILD_START = "let child, left = walkDebt + 2 * (100000 + nodePool.length);";
-const STEP = "if ((left -= 2) < walkDebt) throwWalkCycle();";
-const DEP_HEAD = "(dLink = node.headDep) !== null) {\n            " + STEP + "\n";
-const CHILD_HEAD = "disposed this node\n                " + STEP + "\n";
-const DEBT_ADD = "walkDebt += 2000;";
-const DEBT_VAR = "var walkDebt = 0;";
-
-// CONTROL: both guard lines removed (the engine as before F-LATE-2 as far as the loops go)
-const CONTROL = rep(rep(ENGINE, DEP_HEAD, "(dLink = node.headDep) !== null) {\n"), CHILD_HEAD, "disposed this node\n");
-// LOW: bound 100000 -> 2000, debt 2000 -> 40 (units; 20 steps): the same ratio 100 throws per walk
-const LOW = rep(rep(rep(ENGINE, DEP_START, DEP_START.replace("100000", "2000")), CHILD_START, CHILD_START.replace("100000", "2000")), DEBT_ADD, "walkDebt += 40;");
-const BOUND = 2000;
-const withPreset = (t, n) => rep(t, DEBT_VAR, "var walkDebt = " + n + ";");
-
-// ---- small helpers ---------------------------------------------------------------------------------------------------------------------------
-const em = (e) => e === undefined ? "undef" : e instanceof AggregateError ? "AGG[" + e.errors.length + ": " + em(e.errors[0]) + "] " + e.message : String(e && e.message);
-const tr = (f) => { try { f(); return "none"; } catch (e) { return em(e); } };
-const val = (f) => { try { return "v:" + f(); } catch (e) { return "t:" + em(e); } };
-const reg = (K, o) => K.createRegistry(Object.assign({ prealloc: "lazy", maxNodes: 1 << 21, maxLinks: 1 << 22 }, o));
-const counts = (r) => { const s = r.stats(); return { signals: s.signals, computeds: s.computeds, effects: s.effects, activeNodes: s.activeNodes, activeLinks: s.activeLinks }; };
-const snapState = (r) => { const e = tr(() => r.snapshot()); return e.includes("not settled") || e.includes("torn") ? "SNAP " + e : "snap ok"; };
-// healthy: no bracket open (a plain write runs an effect at once), a batch reverts, observer / owner are back, a new disposal works
+// ---- shared pieces --------------------------------------------------------------------------------------------------------------------------
+const counts = (r) => {
+    const s = r.stats();
+    return [s.signals, s.computeds, s.effects, s.activeLinks].join("/");
+}; // "signals/computeds/effects/links"
+// the registry still works: an effect follows a write, a batch that reverts runs nothing, no observer or owner is left over, a snapshot is taken
 function health(r) {
-    const x = r.signal(0), s = [], C = r.computed(() => x() + 1), E = r.effect(() => { s.push(C()); });
-    x.set(1); const a = s.join(); r.batch(() => { x.set(5); x.set(1); }); const b = s.join();
-    r.dispose(E); r.dispose(C); r.dispose(x);
-    return a === "1,2" && b === "1,2" && !r.isTracking() && r.getOwner() == null ? "health ok" : "SICK " + a + " / " + b + " track " + r.isTracking() + " owner " + (r.getOwner() != null);
+    const x = r.signal(0), seen = [], c = r.computed(() => x() + 1), e = r.effect(() => { seen.push(c()); });
+    x.set(1);
+    r.batch(() => {
+        x.set(5);
+        x.set(1);
+    });
+    r.dispose(e);
+    r.dispose(c);
+    r.dispose(x);
+    const snap = tr(() => r.snapshot());
+    return seen.join() === "1,2" && !r.isTracking() && r.getOwner() == null && snap === "ok"
+        ? "healthy"
+        : "SICK " + seen + " " + r.isTracking() + " " + snap;
 }
+// an effect whose late children keep adding: f gets the function that adds one more child
+const late = (r, f) => {
+    let o;
+    const e = r.effect(() => { o = r.getOwner(); });
+    const mk = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => { r.onCleanup(() => f(mk)); })
+        );
+    mk();
+    return e;
+};
+// a healthy component that adds one late child
+const healthy = (r) => {
+    let closed = 0, o;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.effect(() => {
+            r.onCleanup(() => {
+                r.runWithOwner(o, () =>
+                    r.effect(() => { r.onCleanup(() => { closed++; }); })
+                );
+            });
+        });
+    });
+    return {
+        e,
+        get closed() { return closed; }
+    };
+};
+// a disposal with 3000 new nodes; c counts their cleanups
+const add3000 = (r) => {
+    let o, c = 0;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.onCleanup(() => {
+            for (let i = 0; i < 3000; i++)
+                r.runWithOwner(o, () =>
+                    r.effect(() => { r.onCleanup(() => { c++; }); })
+                );
+        });
+    });
+    return {
+        e,
+        get c() { return c; }
+    };
+};
+const trip3 = (q) => q.map((x) => x.replace("THROW CycleError: dispose did not settle", "TRIP")).join();
+const KR = (K, n = 64) => grow(K, n, n);
 
-// ---- G1: the state rows (rewritten from probe rowsG.mjs) ---------------------------------------------------------------------------------------
-const SITES = ["disc", "kid", "op4", "grow"];
-const CTX = ["top", "batch", "flush", "cascade", "rerunC", "rerunE", "ownC", "ownE", "scope", "reset", "self"];
-const G1_CAP = 9000;
-// disc / op4 with an own re-run: the callback never runs; kid with an own re-run, and every self-dispose: the callback's re-read of the computing N throws CycleError at once:
-// the control does not loop there
-const NOLOOP = (site, ctx) => site !== "grow" && (ctx === "ownC" || ctx === "ownE" || ctx === "self");
-const ZERO = { signals: 0, computeds: 0, effects: 0, activeNodes: 0, activeLinks: 0 };
-const SCOPE_BASE = { signals: 0, computeds: 0, effects: 1, activeNodes: 1, activeLinks: 0 };   // the scope owner is an effect node
-// a throwing CHILD cleanup (kid / grow sites, mode boom) leaves that child detached but live: one orphan effect. The guard throws between two steps, nothing is in flight.
-const ORPHAN = { signals: 0, computeds: 0, effects: 1, activeNodes: 1, activeLinks: 0 };
-
-// mode "boom": the callback throws once, at round 5, then stops. mode "loop": the callback never stops (until the probe cap).
-function stateRow(K, mode, site, eff, ctx, CAP, tail) {
-    const r = reg(K), a = r.signal(0), b = r.signal(0), t = r.signal(0);
-    let c = 0, on = false, h = null, N = null, busy = false, O = null, seen, selfKill = false, go = null, shrink = false;
-    const kids = [];
-    const kid = () => { kids.push(r.effect(() => { r.onCleanup(act); })); };
-    function act() {
-        if (!on || c >= CAP) return;
-        c++;
-        if (site === "grow") r.runWithOwner(N, kid);
-        else { b.set(c); if (eff) h(); else N.peek(); }
-        if (mode === "boom" && c === 5) { on = false; throw new Error("BOOM"); }
+// ---- who pays, who is spared, which events stay paired (K = the low copy) ---------------------------------------------------------
+row("two-branch-recursion", ["ends"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const boom = () => {
+        if (++n > 3e5) return;
+        const e = r.effect(() => {
+            for (let i = 0; i < 2; i++)
+                r.effect(() => { r.onCleanup(boom); });
+        });
+        r.dispose(e);
+    };
+    tr(boom);
+    return [n > 3e5 ? "ENDLESS" : "ends"];
+});
+row("limit-trip", ["THROW CycleError: dispose did not settle", "0/0", 3013], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const e = late(r, (mk) => {
+        if (++n < 1e5) {
+            mk();
+            mk();
+        }
+    });
+    const q = tr(() => e());
+    return [q, live(r), n];
+});
+row("limit-old-cleanups-kept", ["THROW CycleError: dispose did not settle", 1000, "0/0"], (K) => {
+    const r = grow(K);
+    let old = 0, o, n = 0;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        for (let i = 0; i < 1000; i++)
+            r.effect(() => { r.onCleanup(() => { old++; }); });
+    });
+    const mk = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (++n < 1e5) {
+                        mk();
+                        mk();
+                    }
+                });
+            })
+        );
+    mk();
+    const q = tr(() => e());
+    return [q, old, live(r)];
+});
+row("limit-old-after-trip", ["THROW CycleError: dispose did not settle", 3, "0/0"], (K) => {
+    const r = grow(K);
+    let old = 0;
+    const e = r.effect(() => {
+        for (let i = 0; i < 3; i++)
+            r.effect(() => { r.onCleanup(() => { old++; }); });
+        r.effect(() => { r.onCleanup(() => { for (let i = 0; i < 9000; i++) r.createRoot(() => r.effect(() => {}))(); }); });
+    });
+    const q = tr(() => e());
+    return [q, old, live(r)];
+});
+// 3013 x 2 new nodes are over the limit: a node freed without its cleanups stays so when one of its own children ends first
+row("limit-stripped-parent", [CYCLE, 0, "0/0"], (K) => {
+    const r = grow(K);
+    let o, c = 0;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.onCleanup(() => {
+            for (let i = 0; i < 3013; i++)
+                r.runWithOwner(o, () =>
+                    r.effect(() => {
+                        r.effect(() => {});
+                        r.onCleanup(() => { c++; });
+                    })
+                );
+        });
+    });
+    return [tr(() => r.dispose(e)), c, live(r)];
+});
+row("limit-events-paired", ["THROW CycleError: dispose did not settle", true, true, true, "1/0"], (K) => {
+    const r = grow(K), s = r.signal(0);
+    const op = [0, 0, 0, 0, 0, 0];
+    let c = 0, d = 0, n = 0;
+    r.observeObservers(s, {
+        onConnect() { c++; },
+        onDisconnect() { d++; }
+    });
+    let o;
+    const e = r.effect(() => { o = r.getOwner(); });
+    r.onGraphMutation((k) => { op[k]++; });
+    const mk = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => {
+                s();
+                r.onCleanup(() => {
+                    if (++n < 1e5) {
+                        mk();
+                        mk();
+                    }
+                });
+            })
+        );
+    mk();
+    const q = tr(() => e());
+    return [q, op[2] === op[1] + 1, op[3] === op[4], c === d, live(r)];
+});
+row("limit-second-step-mutes", ["ends", "1/0"], (K) => {
+    const r = grow(K), s = r.signal(0);
+    let n = 0, o;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        s();
+    });
+    const mk = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => { s(); })
+        );
+    r.observeObservers(s, {
+        onDisconnect() {
+            if (++n < 1e5) {
+                mk();
+                mk();
+            }
+        }
+    });
+    tr(() => e());
+    return [n < 1e5 ? "ends" : "ENDLESS", live(r)];
+});
+row("limit-op2-hook", ["ends", "0/0"], (K) => {
+    const r = grow(K);
+    let n = 0, o;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.effect(() => {});
+    });
+    r.onGraphMutation((op) => {
+        if (op === 2 && ++n < 1e5) {
+            r.runWithOwner(o, () => {
+                r.effect(() => {});
+                r.effect(() => {});
+            });
+        }
+    });
+    tr(() => e());
+    return [n < 1e5 ? "ends" : "ENDLESS", live(r)];
+});
+row("limit-collateral-batch", ["ok", 1], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const a = late(r, (mk) => {
+            if (++n < 1e5) {
+                mk();
+                mk();
+            }
+        }),
+        h = healthy(r);
+    let m;
+    tr(() =>
+        r.batch(() => {
+            tr(() => a());
+            m = tr(() => h.e());
+        })
+    );
+    return [m, h.closed];
+});
+row("limit-collateral-registry", ["ok", 1], (K) => {
+    const r = grow(K), q = grow(K);
+    let n = 0;
+    const a = late(q, (mk) => {
+            if (++n < 1e5) {
+                mk();
+                mk();
+            }
+        }),
+        h = healthy(r);
+    let m;
+    r.batch(() => {
+        tr(() =>
+            q.batch(() => {
+                tr(() => a());
+                m = tr(() => h.e());
+            })
+        );
+    });
+    return [m, h.closed];
+});
+row("limit-next-op-recharged", ["THROW CycleError: dispose did not settle", "ok", 3000], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const a = late(r, (mk) => {
+        if (++n < 1e5) {
+            mk();
+            mk();
+        }
+    });
+    const q = tr(() => a());
+    let c = 0, o;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.onCleanup(() => {
+            for (let i = 0; i < 3000; i++)
+                r.runWithOwner(o, () =>
+                    r.effect(() => { r.onCleanup(() => { c++; }); })
+                );
+        });
+    });
+    return [q, tr(() => e()), c];
+});
+row("limit-other-registry-flush", ["ends"], (K) => {
+    const r = grow(K), q = grow(K), b = q.signal(0);
+    q.effect(() => { b(); });
+    let n = 0;
+    const e = late(r, (mk) => {
+        if (++n < 1e5) {
+            b.set(b.peek() + 1);
+            mk();
+            mk();
+        }
+    });
+    tr(() => e());
+    return [n < 1e5 ? "ends" : "ENDLESS"];
+});
+row("limit-two-registries", ["ends"], (K) => {
+    const a = grow(K), b = grow(K);
+    let n = 0;
+    const boom = (r, q) => () => {
+        if (++n > 2e5) return;
+        const e = r.effect(() => {
+            for (let i = 0; i < 2; i++)
+                r.effect(() => { r.onCleanup(boom(q, r)); });
+        });
+        r.dispose(e);
+    };
+    tr(boom(a, b));
+    return [n > 2e5 ? "ENDLESS" : "ends"];
+});
+row("limit-rerun", ["THROW CycleError: dispose did not settle", "2/1", "ok", 2], (K) => {
+    const r = grow(K), s = r.signal(0);
+    let o, n = 0, runs = 0, on = true;
+    r.effect(() => {
+        o = r.getOwner();
+        s();
+        runs++;
+    });
+    const mk = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (on && ++n < 1e5) {
+                        mk();
+                        mk();
+                    }
+                });
+            })
+        );
+    mk();
+    const q = tr(() => s.set(1));
+    on = false;
+    return [q, live(r), tr(() => s.set(2)), runs];
+});
+row("limit-reset", ["THROW CycleError: dispose did not settle", "0/0", "ok"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const mk = () =>
+        r.createRoot(() =>
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (++n < 1e5) {
+                        mk();
+                        mk();
+                    }
+                });
+            })
+        );
+    let o;
+    r.effect(() => { o = r.getOwner(); });
+    const k = () =>
+        r.runWithOwner(o, () =>
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (++n < 1e5) {
+                        k();
+                        k();
+                    }
+                });
+            })
+        );
+    k();
+    const q = tr(() => r.reset());
+    return [q, live(r), tr(() => r.reset())];
+});
+rowReal("limit-healthy-real", ["ok", 1], (K) => {
+    const r = grow(K);
+    let closed = 0, o;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.effect(() => {
+            r.onCleanup(() => {
+                r.createRoot(() => { for (let i = 0; i < 102000; i++) r.effect(() => {}); });
+                r.runWithOwner(o, () =>
+                    r.effect(() => { r.onCleanup(() => { closed++; }); })
+                );
+            });
+        });
+    });
+    return [tr(() => e()), closed];
+});
+row("budget-sum-dispose", ["ok,TRIP,TRIP", "3000,0,0"], (K) => {
+    const r = KR(K), a = [add3000(r), add3000(r), add3000(r)];
+    let q;
+    r.batch(() => { q = a.map((x) => tr(() => x.e())); });
+    return [trip3(q), a.map((x) => x.c).join()];
+});
+row("budget-sum-three-registries", ["ok,TRIP,TRIP", "3000,0,0"], (K) => {
+    const q = KR(K), rs = [KR(K), KR(K), KR(K)], a = rs.map(add3000);
+    let l;
+    const e = q.effect(() => { q.onCleanup(() => { l = a.map((x) => tr(() => x.e())); }); });
+    e();
+    return [trip3(l), a.map((x) => x.c).join()];
+});
+row("budget-sum-reset", ["ok,TRIP,TRIP"], (K) => {
+    const q = KR(K), rs = [KR(K), KR(K), KR(K)];
+    rs.forEach(add3000);
+    let l;
+    const e = q.effect(() => { q.onCleanup(() => { l = rs.map((x) => tr(() => x.reset())); }); });
+    e();
+    return [trip3(l)];
+});
+row("budget-sum-flush", ["THROW AGG[CycleError: dispose did not settle,CycleError: dispose did not settle]"], (K) => {
+    const r = KR(K), t = r.signal(0);
+    for (let k = 0; k < 3; k++) {
+        let o;
+        r.effect(() => {
+            o = r.getOwner();
+            if (t() === 0)
+                r.effect(() => { r.onCleanup(() => { for (let i = 0; i < 3000; i++) r.runWithOwner(o, () => r.effect(() => {})); }); });
+        });
     }
-    const body = () => {
-        if (site === "kid" || site === "grow") kid();
-        if (!shrink) { t(); a(); }
-        const v = seen = b();
-        if (selfKill) { selfKill = false; on = true; r.dispose(N); }
+    return [tr(() => t.set(1))];
+});
+row("budget-other-flush-inside", ["ok,TRIP,TRIP"], (K) => {
+    const r = KR(K), q = KR(K), b = q.signal(0);
+    q.effect(() => { b(); });
+    const a = [0, 1, 2].map(() => {
+        let o;
+        return r.effect(() => {
+            o = r.getOwner();
+            r.onCleanup(() => {
+                for (let i = 0; i < 3000; i++) r.runWithOwner(o, () => r.effect(() => {}));
+                b.set(b.peek() + 1);
+            });
+        });
+    });
+    let l;
+    r.batch(() => { l = a.map((e) => tr(() => e())); });
+    return [trip3(l)];
+});
+row("exempt-direct", ["TRIP", 1], (K) => {
+    const r = KR(K, 1024);
+    let n = 0, c = 0;
+    const a = late(r, (mk) => {
+        if (++n < 1e5) {
+            mk();
+            mk();
+        }
+    });
+    const h = r.effect(() => {
+        r.onCleanup(() => {
+            const t = r.effect(() => { r.onCleanup(() => { c++; }); });
+            t();
+        });
+    });
+    let q;
+    tr(() =>
+        r.batch(() => {
+            q = tr(() => a());
+            h();
+        })
+    );
+    return [trip3([q]), c];
+});
+row("old-direct-after-trip", ["1", 1], (K) => {
+    const r = KR(K);
+    let old = 0;
+    const x = r.effect(() => { r.onCleanup(() => { old++; }); });
+    const e = r.effect(() => {
+        r.onCleanup(() => {
+            for (let i = 0; i < 9000; i++) tr(r.createRoot(() => r.effect(() => {})));
+            x();
+        });
+    });
+    tr(() => e());
+    return [String(old), r.stats().activeNodes === 0 ? 1 : r.stats().activeNodes];
+});
+row("trip-proxy", [true, "0/0", "ok"], (K) => {
+    const r = grow(K);
+    let o, n = 0;
+    const px = new Proxy(
+        {},
+        {
+            get() { throw new Error("PX"); },
+            getPrototypeOf() { throw new Error("GP"); }
+        }
+    );
+    const mk = () =>
+        r.effect(() => {
+            r.onCleanup(() => {
+                if (++n < 20000) r.runWithOwner(o, mk);
+                throw px;
+            });
+        });
+    const e = r.effect(() => {
+        o = r.getOwner();
+        mk();
+    });
+    const q = tr(() => { try { e(); } catch (x) { throw new Error(x.errors ? "agg" : "one"); } });
+    return [q.startsWith("THROW"), live(r), tr(() => r.snapshot())];
+});
+row("trip-proxy-cycle-kept", [true, "0/0"], (K) => {
+    const r = grow(K);
+    let o, n = 0, cyc = 0;
+    const px = new Proxy(
+        {},
+        {
+            get() { throw new Error("PX"); },
+            getPrototypeOf() { throw new Error("GP"); }
+        }
+    );
+    const mk = () =>
+        r.effect(() => {
+            r.onCleanup(() => {
+                if (++n < 20000) r.runWithOwner(o, mk);
+                throw px;
+            });
+        });
+    const e = r.effect(() => {
+        o = r.getOwner();
+        mk();
+    });
+    try { e(); } catch (x) { for (const y of x.errors) if (y !== px && String(y.message).startsWith("CycleError")) cyc++; }
+    return [cyc > 0, live(r)];
+});
+// The budget counts per registry window: more registries end later, but they end, after about N x 5064 cleanups (the exact numbers are measured).
+// The program stops its own recursion at 40 levels, so the count does not depend on the stack; without the limit it would be 2^40.
+for (const [N, n] of [
+    [2, 10310],
+    [4, 22050]
+])
+    row("limit-registries-" + N, [n, Array(N).fill("0/0").join()], (K) => {
+        const R = [];
+        for (let i = 0; i < N; i++) R.push(KR(K));
+        let n = 0, depth = 0;
+        const boom = (k) => () => {
+            if (depth >= 40 || ++n > 1e6) return;
+            depth++;
+            const r = R[k % N];
+            for (let i = 0; i < 2; i++)
+                tr(() => {
+                    const e = r.effect(() => { r.onCleanup(boom(k + 1 + i)); });
+                    e();
+                });
+            depth--;
+        };
+        tr(boom(0));
+        return [n, R.map(live).join()];
+    });
+
+// ---- runaway programs (the probes grow2 / grow4 of the redesign) ------------------------------------------------------------------------------
+// prog(r, go, M) builds the program and returns the operation; a cleanup calls go() first and stops adding once it returns false (the cap).
+const adder = (r, o, go, k, also) => {
+    const mk = () =>
+        r.runWithOwner(o(), () =>
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (!go()) return;
+                    if (also) also();
+                    for (let i = 0; i < k; i++) mk();
+                });
+            })
+        );
+    mk();
+};
+const owner = (r, go, k, also) => {
+    let o;
+    const s = r.signal(0),
+        e = r.effect(() => {
+            o = r.getOwner();
+            s();
+        });
+    adder(r, () => o, go, k, also);
+    return { e, s };
+};
+const MANY = 20000;
+const PROGRAMS = {
+    // name: [cap, callbacks, result, live after it, program]; 2 new nodes per callback: floor(6024 / 2) + 1 = 3013
+    dispose: [
+        MANY,
+        3013,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            const a = owner(r, go, 2);
+            return () => r.dispose(a.e);
+        }
+    ],
+    reset: [
+        MANY,
+        3013,
+        CYCLE,
+        "0/0",
+        (r, go) => {
+            owner(r, go, 2);
+            return () => r.reset();
+        }
+    ],
+    rerun_live: [
+        MANY,
+        3013,
+        CYCLE,
+        "2/1",
+        (r, go) => {
+            const a = owner(r, go, 2);
+            return () => a.s.set(1);
+        }
+    ],
+    child_writes_src: [
+        MANY,
+        3013,
+        CYCLE,
+        "2/1",
+        (r, go) => {
+            const a = owner(r, go, 2, () => a.s.set(a.s.peek() + 1));
+            return () => a.s.set(1);
+        }
+    ],
+    // the owner is a computed that a read re-runs (old G8 owner-read): the read throws
+    owner_read: [
+        MANY,
+        3013,
+        CYCLE,
+        "2/1",
+        (r, go) => {
+            let o;
+            const s = r.signal(0),
+                c = r.computed(() => {
+                    o = r.getOwner();
+                    return s();
+                });
+            c();
+            adder(r, () => o, go, 2);
+            return () => {
+                s.set(1);
+                return c();
+            };
+        }
+    ],
+    // old G8 computed-writes-source
+    computed_writes_src: [
+        MANY,
+        3013,
+        CYCLE,
+        "3/2",
+        (r, go) => {
+            let o;
+            const s = r.signal(0),
+                c = r.computed(() => {
+                    o = r.getOwner();
+                    return s();
+                });
+            r.effect(() => { c(); });
+            adder(r, () => o, go, 2, () => s.set(s.peek() + 1));
+            return () => s.set(1);
+        }
+    ],
+    // dispose() inside a body hands its error to that body: the computed catches it here
+    body_disposes: [
+        MANY,
+        3013,
+        "ok=" + CYCLE,
+        "3/1",
+        (r, go) => {
+            const t = r.signal(0), a = owner(r, go, 2, () => t.set(t.peek() + 1));
+            let first;
+            const c = r.computed(() => {
+                t();
+                const q = tr(() => r.dispose(a.e));
+                first ??= q;
+                return first;
+            });
+            return () => c();
+        }
+    ],
+    never_run: [
+        MANY,
+        3013,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            let h;
+            const e = r.effect(() => {}, { scheduler: (f) => { h = f; } });
+            adder(r, () => e, go, 2);
+            return () => h();
+        }
+    ],
+    kids100: [
+        300,
+        61,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            const a = owner(r, go, 100);
+            return () => r.dispose(a.e);
+        }
+    ], // floor(6024 / 100) + 1
+    // one operation, one budget: the first owner takes it (3013); the other four stop right after their exempt 1000 nodes (501 each)
+    owners5_flush: [
+        MANY,
+        3013 + 4 * 501,
+        "THROW AGG[" + Array(5).fill(CYCLE.slice(6)).join() + "]",
+        "6/5",
+        (r, go) => {
+            const t = r.signal(0);
+            for (let i = 0; i < 5; i++) {
+                let o;
+                r.effect(() => {
+                    o = r.getOwner();
+                    t();
+                });
+                const own = o;
+                adder(r, () => own, go, 2);
+            }
+            return () => t.set(1);
+        }
+    ],
+    ring2_same_src: [
+        MANY,
+        3013 + 501,
+        "THROW AGG[" + Array(2).fill(CYCLE.slice(6)).join() + "]",
+        "3/2",
+        (r, go) => {
+            const t = r.signal(0);
+            for (let i = 0; i < 2; i++) {
+                let o;
+                r.effect(() => {
+                    o = r.getOwner();
+                    t();
+                });
+                const own = o;
+                adder(
+                    r,
+                    () => own,
+                    go,
+                    2,
+                    () => t.set(t.peek() + 1)
+                );
+            }
+            return () => t.set(1);
+        }
+    ],
+    reset_roots: [
+        MANY,
+        3013,
+        CYCLE,
+        "0/0",
+        (r, go) => {
+            const mk = () =>
+                r.createRoot(() =>
+                    r.effect(() => {
+                        r.onCleanup(() => {
+                            if (go()) {
+                                mk();
+                                mk();
+                            }
+                        });
+                    })
+                );
+            mk();
+            return () => r.reset();
+        }
+    ],
+    one_for_one: [
+        MANY,
+        6025,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            const a = owner(r, go, 1);
+            return () => r.dispose(a.e);
+        }
+    ], // 6024 / 1 + 1
+    // a late onCleanup of a node whose cleanups already ran is dropped: ends by itself, also without the limit
+    self_oncleanup: [
+        MANY,
+        1,
+        "ok",
+        "0/0",
+        (r, go) => {
+            let o;
+            const f = () => { if (go()) r.runWithOwner(o, () => r.onCleanup(f)); };
+            const e = r.effect(() => {
+                o = r.getOwner();
+                r.onCleanup(f);
+            });
+            return () => r.dispose(e);
+        }
+    ],
+    // the runaway is an onDisconnect listener: it is cut at the second step only, 2 c > B + 5000, floor(11024 / 2) + 1
+    ondisconnect_adds: [
+        MANY,
+        5513,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            let o;
+            const s = r.signal(0),
+                e = r.effect(() => {
+                    o = r.getOwner();
+                    s();
+                }),
+                mk = () =>
+                    r.runWithOwner(o, () =>
+                        r.effect(() => { s(); })
+                    );
+            r.observeObservers(s, {
+                onDisconnect: () => {
+                    if (go()) {
+                        mk();
+                        mk();
+                    }
+                }
+            });
+            return () => r.dispose(e);
+        }
+    ],
+    // each registry counts its own nodes: the first inner disposal takes the budget (3013), the outer one and the 500 inner ones after it stop at 501
+    two_registries: [
+        400000,
+        501 + 3013 + 500 * 501,
+        CYCLE,
+        "1/0",
+        (r, go, M) => {
+            const q = grow(M, 1024, 1024);
+            const b = () => {
+                let o;
+                const e = q.effect(() => { o = q.getOwner(); });
+                adder(q, () => o, go, 2);
+                tr(() => q.dispose(e));
+            };
+            const a = owner(r, go, 2, b);
+            return () => r.dispose(a.e);
+        }
+    ],
+    swallow_nest: [
+        MANY,
+        3013,
+        CYCLE,
+        "1/0",
+        (r, go) => {
+            const also = () => {
+                let o;
+                const e = r.effect(() => { o = r.getOwner(); });
+                const mk = () =>
+                    r.runWithOwner(o, () =>
+                        r.effect(() => {
+                            r.onCleanup(() => {
+                                if (go()) {
+                                    mk();
+                                    mk();
+                                }
+                            });
+                        })
+                    );
+                mk();
+                tr(() => r.dispose(e));
+            };
+            const a = owner(r, go, 2, also);
+            return () => r.dispose(a.e);
+        }
+    ],
+    old_cleanups_kept: [
+        MANY,
+        3013,
+        CYCLE + " old 1000",
+        "0/0",
+        (r, go) => {
+            let old = 0, o;
+            const e = r.effect(() => {
+                o = r.getOwner();
+                for (let i = 0; i < 1000; i++)
+                    r.effect(() => { r.onCleanup(() => { old++; }); });
+            });
+            adder(r, () => o, go, 2);
+            return () => { try { r.dispose(e); } catch (x) { throw new Error(em(x) + " old " + old); } };
+        }
+    ]
+};
+function runProgram(M, name, cap) {
+    const r = grow(M, 1024, 1024);
+    let n = 0;
+    const op = PROGRAMS[name][4](r, () => ++n < cap, M);
+    n = 0;
+    const res = tr(op);
+    return [n >= cap ? "CAP" : n, res, live(r), health(r), tr(() => r.reset()), live(r)];
+}
+for (const [name, [cap, n, res, left]] of Object.entries(PROGRAMS))
+    row("program " + name, [n, res, left, "healthy", "ok", "0/0"], (K) => runProgram(K, name, cap));
+
+// ways around the limit (probe net.mjs): recursion through a re-run, a scope, a root, reset(), other owners, an op-2 hook. The count depends on the
+// stack depth, so only the end is pinned. Known and left out: a NEW registry per cleanup (K-1) and a recursion through a flush (K-2).
+const two = (r, f) => {
+    for (let i = 0; i < 2; i++)
+        r.effect(() => { r.onCleanup(f); });
+};
+const AROUND = {
+    rerun_pull: (r, go) => {
+        const f = () => {
+            if (!go()) return;
+            const s = r.signal(0),
+                c = r.computed(() => {
+                    s();
+                    two(r, f);
+                    return s();
+                });
+            r.untrack(c);
+            s.set(1);
+            r.untrack(c);
+            r.dispose(c);
+            r.dispose(s);
+        };
+        return f;
+    },
+    scope: (r, go) => {
+        const f = () => {
+            if (go())
+                r.createScope((d) => {
+                    two(r, f);
+                    return d;
+                })();
+        };
+        return f;
+    },
+    nested_reset: (r, go) => {
+        const f = () => {
+            if (!go()) return;
+            two(r, f);
+            r.reset();
+        };
+        return f;
+    },
+    other_owner: (r, go) => {
+        const os = [];
+        let i = 0;
+        for (let k = 0; k < 50; k++)
+            r.effect(() => { os.push(r.getOwner()); });
+        const f = () => {
+            if (!go()) return;
+            const o = os[i++ % 50];
+            r.runWithOwner(o, () => two(r, f));
+            r.dispose(o);
+        };
+        return f;
+    }
+};
+for (const [name, make] of Object.entries(AROUND))
+    row("around " + name, ["ends", "0/0"], (K) => {
+        const r = grow(K);
+        let n = 0;
+        const f = make(r, () => ++n < 300000), e = r.effect(() => { r.onCleanup(f); });
+        tr(() => r.dispose(e));
+        tr(() => r.reset());
+        return [n < 300000 ? "ends" : "CAP", live(r)];
+    });
+row("around op2_hook", ["ends", "0/0"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const e = r.effect(() => {});
+    r.onGraphMutation((op) => {
+        if (op === 2 && ++n < 300000)
+            r.dispose(
+                r.effect(() => { r.effect(() => {}); })
+            );
+    });
+    tr(() => r.dispose(e));
+    tr(() => r.reset());
+    return [n < 300000 ? "ends" : "CAP", live(r)];
+});
+
+// ---- the exact edge, and the limit as shipped ------------------------------------------------------------------------------------------------
+// one cleanup of the owner adds n children, each with a cleanup: n = B is healthy, n = B + 1 is not and no new cleanup runs
+const addOnce = (r, n) => {
+    let o, c = 0;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.onCleanup(() => {
+            for (let i = 0; i < n; i++)
+                r.runWithOwner(o, () =>
+                    r.effect(() => { r.onCleanup(() => { c++; }); })
+                );
+        });
+    });
+    return [tr(() => r.dispose(e)), c, live(r)];
+};
+row("edge: B new nodes pass", ["ok", LOW_LIMIT + 1024, "0/0"], (K) => addOnce(grow(K), LOW_LIMIT + 1024));
+row("edge: B + 1 new nodes trip", [CYCLE, 0, "0/0"], (K) => addOnce(grow(K), LOW_LIMIT + 1024 + 1));
+row("edge: the pool at the start counts", ["ok", LOW_LIMIT + 4096, CYCLE, 0], (K) => [
+    ...addOnce(grow(K, 4096), LOW_LIMIT + 4096).slice(0, 2),
+    ...addOnce(grow(K, 4096), LOW_LIMIT + 4097).slice(0, 2)
+]);
+row("edge: with the budget used up 1000 new nodes are exempt, 1001 are not", ["ok", LOW_LIMIT + 1024, "ok", 1000, CYCLE, 0], (K) => {
+    const r = grow(K);
+    let q;
+    r.batch(() => { q = [LOW_LIMIT + 1024, 1000, 1001].flatMap((n) => addOnce(r, n).slice(0, 2)); });
+    return q;
+});
+rowReal("real limit: dispose, 2 new nodes per cleanup", [(REAL_LIMIT + 1024) / 2 + 1, CYCLE, "1/0", "healthy", "ok", "0/0"], (K) =>
+    runProgram(K, "dispose", 2000000)
+);
+rowReal("real limit: one for one", [REAL_LIMIT + 1024 + 1, CYCLE, "1/0", "healthy", "ok", "0/0"], (K) => runProgram(K, "one_for_one", 2000000));
+rowReal("real limit: edge", ["ok", REAL_LIMIT + 1024, CYCLE, 0], (K) => [
+    ...addOnce(grow(K), REAL_LIMIT + 1024).slice(0, 2),
+    ...addOnce(grow(K), REAL_LIMIT + 1025).slice(0, 2)
+]);
+
+// ---- healthy programs of a legitimate size, at the limit as shipped --------------------------------------------------------------------------
+const L = 150000,
+    LINKS = 1 << 15; // a grow link pool stops at 16 times its first size
+rowReal("healthy 150000 mounted by a cleanup", ["ok", 3, "0/0/150000/0"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const e = r.effect(() => {
+        r.onCleanup(() => { for (let i = 0; i < L; i++) r.effect(() => {}); });
+        for (let i = 0; i < 3; i++)
+            r.effect(() => { r.onCleanup(() => { n++; }); });
+    });
+    return [tr(() => r.dispose(e)), n, counts(r)];
+});
+rowReal("healthy 150000 temporary trees in a cleanup", ["ok", L, "0/0/0/0"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const e = r.effect(() => {
+        r.onCleanup(() => {
+            for (let i = 0; i < L; i++)
+                r.effect(() => { r.effect(() => { r.onCleanup(() => { n++; }); }); })();
+        });
+    });
+    return [tr(() => r.dispose(e)), n, counts(r)];
+});
+rowReal("healthy 450000 temporary nodes in a cleanup", ["ok", 450000, "0/0/0/0"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const e = r.effect(() => {
+        r.onCleanup(() => {
+            for (let i = 0; i < 450000; i++)
+                r.dispose(
+                    r.effect(() => { r.onCleanup(() => { n++; }); })
+                );
+        });
+    });
+    return [tr(() => r.dispose(e)), n, counts(r)];
+});
+rowReal("G4 150000 sources with onDisconnect", ["ok", L, L + "/0/0/0"], (K) => {
+    const r = grow(K, 1024, LINKS), all = [];
+    let n = 0;
+    for (let i = 0; i < L; i++) {
+        const s = r.signal(1);
+        all.push(s);
+        r.observeObservers(s, { onDisconnect() { n++; } });
+    }
+    const c = r.computed(() => {
+        let v = 0;
+        for (const s of all) v += s();
         return v;
+    });
+    c();
+    return [tr(() => r.dispose(c)), n, counts(r)];
+});
+rowReal("G4 150000 children, disposed", ["ok", L, "0/0/0/0"], (K) => {
+    const r = grow(K);
+    let n = 0;
+    const c = r.computed(() => {
+        for (let i = 0; i < L; i++)
+            r.effect(() => { r.onCleanup(() => { n++; }); });
+        return 0;
+    });
+    c();
+    return [tr(() => r.dispose(c)), n, counts(r)];
+});
+rowReal("G4 150000 children, re-run and disposed", ["ok", "ok", 2 * L, "1/0/0/0"], (K) => {
+    const r = grow(K), t = r.signal(0);
+    let n = 0;
+    const e = r.effect(() => {
+        t();
+        for (let i = 0; i < L; i++)
+            r.effect(() => { r.onCleanup(() => { n++; }); });
+    });
+    return [tr(() => t.set(1)), tr(() => r.dispose(e)), n, counts(r)];
+});
+rowReal("G4 150000 disposals in one batch", ["ok", "1/0/0/0"], (K) => {
+    const r = grow(K, 1024, LINKS), a = r.signal(0), all = [];
+    for (let i = 0; i < L; i++)
+        all.push(
+            r.effect(() => { a(); })
+        );
+    return [
+        tr(() =>
+            r.batch(() => { for (const e of all) r.dispose(e); })
+        ),
+        counts(r)
+    ];
+});
+rowReal("G4 the pool grows during the walk: 400 cleanups x 375 new effects", ["ok", L, "1/0/150000/150000", "1/0/0/0"], (K) => {
+    const r = grow(K, 1024, LINKS), z = r.signal(0), keep = [];
+    const add = () => {
+        for (let k = 0; k < L / 400; k++)
+            keep.push(
+                r.untrack(() =>
+                    r.effect(() => { z(); })
+                )
+            );
     };
-    const make = () => {
-        if (eff) { N = r.effect(body, { scheduler: (x) => { h = x; } }); h(); }
-        else { N = r.computed(body); r.untrack(N); }
-    };
-    if (ctx === "cascade" || ctx === "rerunE") {
-        O = r.effect(() => { t(); if (!N) make(); r.effect(() => { r.onCleanup(() => {}); }); });
-    } else if (ctx === "rerunC") {
-        O = r.computed(() => { if (!N) make(); return t(); }); O();
-    } else if (ctx === "scope") {
-        go = r.createScope((d) => { make(); return d; });
-    } else make();
-    const D = eff ? null : r.computed(() => N() * 10);
-    if (D) D();
-    if (ctx === "flush") r.effect(() => { if (t()) r.untrack(() => r.dispose(N)); });
-    if (site === "disc") r.observeObservers(a, { onDisconnect: act });
-    if (site === "op4") r.onGraphMutation((o) => { if (o !== 4 || busy) return; busy = true; try { act(); } finally { busy = false; } });
-    if (ctx !== "self") on = true;
-    const err = tr(() => {
-        switch (ctx) {
-            case "top": return r.dispose(N);
-            case "batch": return r.batch(() => r.dispose(N));
-            case "flush": return t.set(1);
-            case "cascade": return r.dispose(O);
-            case "rerunE": return t.set(1);
-            case "rerunC": t.set(1); return O();
-            case "ownE": case "ownC": t.set(1); return eff ? h() : N();
-            case "scope": return typeof go === "function" ? go() : go.dispose();
-            case "reset": return r.reset();
-            case "self": selfKill = true; b.set(1); return eff ? h() : N();
+    const c = r.computed(() => {
+        for (let i = 0; i < 400; i++)
+            r.effect(() => { r.onCleanup(add); });
+        return 0;
+    });
+    c();
+    const q = tr(() => r.dispose(c)), after = counts(r), made = keep.length;
+    for (const e of keep) e();
+    return [q, made, after, counts(r)];
+});
+// R-7, one limit of 500000 new nodes. 1.6.1 counted the steps of one walk: a single cleanup that adds 150000 children threw there, and the owner stayed live
+rowReal("G4 ONE cleanup gives its owner 150000 children", ["ok", L, "0/0"], (K) => addOnce(grow(K), L));
+// 1.6.1: a listener that re-read the dying computed gave it 150000 links and the disposal threw. It is dead from its entry: the read runs nothing
+rowReal("G4 ONE listener re-reads the dying computed", ["ok", 1, "undefined", "undefined", L + 2 + "/0/0/0"], (K) => {
+    const r = grow(K), all = [], p = r.signal(0), w = r.signal(0);
+    let n = 0, seen;
+    for (let i = 0; i < L; i++) all.push(r.signal(1));
+    const c = r.computed(() => {
+        p();
+        let v = 0;
+        if (w()) for (const s of all) v += s();
+        return v;
+    });
+    c();
+    r.observeObservers(p, {
+        onDisconnect() {
+            n++;
+            w.set(1);
+            seen = String(c.peek());
         }
     });
-    on = false; selfKill = false;
-    const live = r.nodeId(N) !== undefined, end = c >= CAP ? "HIT" : "ended";
-    const snap = snapState(r), hl = health(r);
-    // a re-run that reads only b unlinks the head deps (uses the prevDep of the new head); then every child that is left is disposed (prevOwned of the new head)
-    // tail "plain": the rows end by disposing the nodes (an orphan child shows in the final counts). tail "kids": the child handles are disposed while N still owns them.
-    shrink = true; b.set(888); if (h) tr(h); else tr(N);
-    const shrunk = { snap: snapState(r), links: r.stats().activeLinks };
-    let kidsGone = null;
-    if (tail === "kids") { for (const k of kids) tr(() => r.dispose(k)); kidsGone = { snap: snapState(r), counts: counts(r) }; }
-    b.set(777); if (h) tr(h); else tr(N);
-    const after = live ? (eff ? seen : val(N)) : "gone", dv = D ? val(D) : "-";
-    let extra = 0;
-    for (; extra < 3; extra++) {
-        let failed = 0;
-        for (const x of [O, N, D]) if (x && tr(() => r.dispose(x)) !== "none") failed = 1;
-        if (!failed) break;
-    }
-    if (typeof go === "function") tr(go);
-    for (const s of [a, b, t]) r.dispose(s);
-    if (ctx === "flush") tr(() => r.reset());
-    return { end, cb: c, err, state: { live, snap, health: hl, shrunk, kidsGone, after, derived: dv, extraDisposes: extra, final: counts(r) } };
-}
-// ruled differences between a loop row and its boom row beyond the callback count: (1) the error of grow/reset (100 guarded rounds, an AggregateError of 100 CycleErrors);
-// (2) the orphan child of a throwing child cleanup (boom only); (3) the scope owner node that stays in the counts of the scope rows (both modes)
-function g1Row(text, site, eff, ctx) {
-    return async () => {
-        // reset() has its own 100-round bound (maxFlushPasses): a growing cleanup is cut by the guard in each round, so up to 100 walks end
-        const resetGrow = site === "grow" && ctx === "reset", cap = resetGrow ? 3000000 : G1_CAP;
-        const K = await load(text), Kc = await load(CONTROL);
-        // the reference state comes from the CONTROL text; the boom row of the engine under test must equal it (B6: below the bound nothing differs)
-        const boom = stateRow(Kc, "boom", site, eff, ctx, G1_CAP, "plain"), loop = stateRow(K, "loop", site, eff, ctx, cap, "plain");
-        assert.deepEqual(stateRow(K, "boom", site, eff, ctx, G1_CAP, "plain"), boom, "B6: boom row equals the control's");
-        assert.equal(boom.end, "ended"); assert.equal(boom.cb, 5);
-        assert.equal(loop.end, "ended", "the loop did not end: " + loop.cb + " callbacks");
-        assert.ok(loop.cb > 0);
-        if (resetGrow) assert.ok(loop.err.startsWith("AGG[100: " + MSG + "] [lite-signal] reset: cleanups kept creating nodes ("), loop.err);   // ruled exception (G1_EXCEPTIONS)
-        else assert.equal(loop.err, boom.err.split("BOOM").join(MSG), "error text");
-        const base = ctx === "scope" ? SCOPE_BASE : ZERO;
-        assert.deepEqual(loop.state.final, base, "B2: after the second dispose everything is gone (the baseline)");
-        if (site === "kid" || site === "grow") assert.ok(JSON.stringify(boom.state.final) === JSON.stringify(base) || JSON.stringify(boom.state.final) === JSON.stringify({ ...base, effects: base.effects + 1, activeNodes: base.activeNodes + 1 }));
-        else assert.deepEqual(boom.state.final, base);
-        if (resetGrow) { assert.equal(loop.state.snap, "snap ok"); assert.equal(loop.state.health, "health ok"); }   // exception (1): reset gives up after 100 rounds, nodes stay
-        else assert.deepEqual({ ...loop.state, final: base }, { ...boom.state, final: base });
-        // tail "kids": the children are disposed one by one while N owns them (the list pointers of the new head must be sound)
-        const boomK = stateRow(Kc, "boom", site, eff, ctx, G1_CAP, "kids"), loopK = stateRow(K, "loop", site, eff, ctx, cap, "kids");
-        assert.deepEqual(stateRow(K, "boom", site, eff, ctx, G1_CAP, "kids"), boomK, "B6 (kids tail)");
-        assert.equal(loopK.end, "ended");
-        if (!resetGrow) assert.deepEqual({ snap: loopK.state.snap, shrunk: loopK.state.shrunk, kidsGone: loopK.state.kidsGone }, { snap: boomK.state.snap, shrunk: boomK.state.shrunk, kidsGone: boomK.state.kidsGone });
-    };
-}
-function g0Row(site, eff, ctx) {   // on the CONTROL every loop row reaches the probe's own cap
-    return async () => {
-        const K = await load(CONTROL), loop = stateRow(K, "loop", site, eff, ctx, G1_CAP);
-        assert.equal(loop.end, "HIT"); assert.equal(loop.cb, G1_CAP);
-    };
-}
+    return [tr(() => r.dispose(c)), n, seen, String(r.nodeId(c)), counts(r)];
+});
+// a small pool with the throw policy: the user's own CapacityError comes out, never the limit, and the tree is gone (R-1)
+rowReal("G4 small pool, throw policy: a capacity error, no CycleError", ["THROW CapacityError: nodes capacity  exceeded.", "0/0", "ok"], (K) => {
+    const r = K.createRegistry({ maxNodes: 32, maxLinks: 64, onCapacityExceeded: "throw" });
+    let o, kept;
+    const e = r.effect(() => {
+        o = r.getOwner();
+        r.onCleanup(() => { for (;;) r.runWithOwner(o, () => r.effect(() => {})); });
+    });
+    kept = tr(() => r.dispose(e));
+    return [kept, live(r), tr(() => r.reset())];
+});
 
-// ---- G2: exact number of callbacks (one callback per step) -------------------------------------------------------------------------------------
-// disc / op4: N reads a and x, both sources report every freed link; each callback writes x and re-reads N (the list stays 2 long).
-// kid: N creates one child with a cleanup per run; each cleanup rewrites x and re-reads N. grow: each cleanup adds one child to N.
-function exactRow(text, site, bound, growth) {
-    return async () => {
-        const K = await load(text), r = reg(K), a = r.signal(0), x = r.signal(0), cap = bound + 20000, keep = [];
-        const base = counts(r);
-        let c = 0, on = false, busy = false, N;
-        const kid = () => r.effect(() => { r.onCleanup(act); });
-        function act() {
-            if (!on || c >= cap || busy) return;
-            busy = true; try { step(); } finally { busy = false; }
+// ---- callbacks that looped for ever before 1.6.1 ----------------------------------------------------------------------------------------------
+// A callback of the dying node writes one of its sources and re-reads it (disc: onDisconnect, kid: the cleanup of a child, op4: the mutation hook).
+// Dead at entry: the node never runs again, so there is no loop, no error, and exactly one callback per site. grow: each child cleanup adds one
+// child to the node: the limit ends it after B + 1 callbacks. 1.6.1 ran all four up to its walk limit (100000 + pool length callbacks), threw, and
+// left the node live; here it reaches the cap of the program first.
+for (const site of ["disc", "kid", "op4", "grow"])
+    for (const eff of [false, true])
+        for (const way of ["dispose", "batch", "flush", "parent", "parent-rerun", "reset"]) {
+            const n = site === "op4" ? 2 : site === "grow" ? LOW_LIMIT + 1024 + 1 : 1; // op4: one per dep link, a and b
+            row(
+                "loop " + site + "/" + (eff ? "effect" : "computed") + "/" + way,
+                [n, site === "grow" ? CYCLE : "ok", 1, "undefined", "healthy", "0/0"],
+                (K) => {
+                    const r = grow(K), a = r.signal(0), b = r.signal(0), t = r.signal(0);
+                    let c = 0, runs = 0, on = false, busy = false, N = null, again, parent;
+                    const act = () => {
+                        if (!on || busy || ++c >= MANY) return;
+                        if (site === "grow") {
+                            r.runWithOwner(N, kid);
+                            return;
+                        }
+                        busy = true;
+                        b.set(c);
+                        again();
+                        busy = false;
+                    };
+                    const kid = () =>
+                        r.effect(() => { r.onCleanup(act); });
+                    const make = () => {
+                        const body = () => {
+                            runs++;
+                            if (site === "kid" || site === "grow") kid();
+                            a();
+                            return b();
+                        };
+                        if (eff) {
+                            N = r.effect(body, {
+                                scheduler: (f) => {
+                                    again = f;
+                                    f();
+                                }
+                            });
+                        } else {
+                            N = r.computed(body);
+                            r.untrack(N);
+                            again = () => N.peek();
+                        }
+                    };
+                    if (way === "parent" || way === "parent-rerun")
+                        parent = r.effect(() => {
+                            t();
+                            if (N === null) make();
+                        });
+                    else make();
+                    if (way === "flush")
+                        r.effect(() => { if (t() === 1) r.untrack(() => r.dispose(N)); });
+                    if (site === "disc") r.observeObservers(a, { onDisconnect: act });
+                    if (site === "op4")
+                        r.onGraphMutation((op, src) => { if (op === 4 && (src === r.nodeId(a) || src === r.nodeId(b))) act(); });
+                    on = true;
+                    const q = tr(
+                        {
+                            dispose: () => r.dispose(N),
+                            batch: () => r.batch(() => r.dispose(N)),
+                            flush: () => t.set(1),
+                            parent: () => r.dispose(parent),
+                            "parent-rerun": () => t.set(1),
+                            reset: () => r.reset()
+                        }[way]
+                    );
+                    on = false;
+                    const id = String(r.nodeId(N)), h = health(r);
+                    tr(() => r.reset());
+                    return [c, q, runs, id, h, live(r)];
+                }
+            );
         }
-        function step() {
-            c++;
-            if (growth && c <= 1500) { keep.push(r.effect(() => { x(); })); }   // the pools grow while the walk runs
-            if (site === "grow") r.runWithOwner(N, kid); else { x.set(c); N.peek(); }
+
+// ---- state after the throw, and the next operation ---------------------------------------------------------------------------------------------
+const runaway = (r, go) =>
+    late(r, (mk) => {
+        if (go()) {
+            mk();
+            mk();
         }
-        N = r.computed(() => { if (site === "kid" || site === "grow") kid(); if (site === "disc" || site === "op4") a(); return x(); });
-        N();
-        if (site === "disc") { r.observeObservers(a, { onDisconnect: act }); r.observeObservers(x, { onDisconnect: act }); }
-        if (site === "op4") r.onGraphMutation((o) => { if (o === 4) act(); });
-        const before = counts(r), s = r.stats();
-        const P = (site === "disc" || site === "op4") ? s.linkPoolPopulation : s.nodePoolPopulation;
-        on = true;
-        const err = tr(() => r.dispose(N));
-        const callbacks = c;
-        on = false;
-        assert.equal(err, MSG);
-        assert.equal(callbacks, bound + P, "callbacks");
-        assert.notEqual(r.nodeId(N), undefined, "the node stays live");
-        assert.equal(tr(() => r.dispose(N)), "none");
-        assert.equal(r.nodeId(N), undefined);
-        for (const h of keep) r.dispose(h);
-        // 2 signals and nothing else: the baseline taken before N existed (the signals a and x), plus the kept readers disposed above
-        assert.deepEqual(counts(r), base);
-        assert.ok(before.activeNodes > base.activeNodes);
-    };
-}
-
-// ---- G3: nested walks that swallow ---------------------------------------------------------------------------------------------------------------
-const SW_CAP = 6000;
-function looper(R, st) {   // st.on shared; each looper has its own count
-    const a = R.signal(0), b = R.signal(0), N = R.computed(() => { a(); return b(); }), me = { n: 0 };
-    N();
-    R.observeObservers(a, { onDisconnect() { if (!st.on || me.n >= SW_CAP) return; me.n++; b.set(b.peek() + 1); N.peek(); } });
-    N.me = me;
-    return N;
-}
-// the outer walk (dep walk or child walk) has 2 steps; at step 1 its callback disposes T loopers and swallows every throw
-async function buildSwallow(text, mode, T) {
-    const K = await load(text), R = reg(K, { maxNodes: 2048, maxLinks: 512 }), RB = mode === "dep2" ? reg(K, { maxNodes: 2048, maxLinks: 512 }) : R;
-    const st = { on: false }, loopers = []; const w = { caught: 0, fired: false };
-    for (let i = 0; i < T; i++) loopers.push(looper(RB, st));
-    const swallow = () => { if (w.fired) return; w.fired = true; for (const N of loopers) try { RB.dispose(N); } catch (e) { if (e.message === MSG) w.caught++; } };
-    let outer;
-    if (mode === "child") {
-        outer = R.computed(() => { R.effect(() => { R.onCleanup(() => {}); }); R.effect(() => { R.onCleanup(swallow); }); R.effect(() => { R.onCleanup(() => {}); }); return 0; });
-        outer();   // 3 children, the swallowing one in the middle: its callback runs at step 2 (any pop order), step 3 is the check
-    } else {
-        const s1 = R.signal(0), s2 = R.signal(0);
-        outer = R.computed(() => { s1(); return s2(); }); outer();
-        R.observeObservers(s1, { onDisconnect: swallow }); R.observeObservers(s2, { onDisconnect: swallow });
+    });
+row("a trip inside a body: the body still tracks and owns", [CYCLE, 3, "3/0/0/0"], (K) => {
+    const r = grow(K), t = r.signal(0), after = r.signal(0), x = r.signal(0);
+    let n = 0, runs = 0, msg;
+    const bad = runaway(r, () => ++n < MANY);
+    const e = r.effect(() => {
+        runs++;
+        if (t() === 1 && msg === undefined) msg = tr(() => r.dispose(bad));
+        after();
+        r.effect(() => { x(); });
+    });
+    t.set(1);
+    after.set(1);
+    e();
+    return [msg, runs, counts(r)];
+});
+row("every trip throws a new plain Error", [true, true, "Error", false], (K) => {
+    const r = grow(K), E = [];
+    for (let i = 0; i < 2; i++) {
+        let n = 0;
+        try { r.dispose(runaway(r, () => ++n < MANY)); } catch (e) { E.push(e); }
     }
-    const P = mode === "child" ? R.stats().nodePoolPopulation : R.stats().linkPoolPopulation;
-    return { R, st, outer, w, P, thrown: mode === "child" ? 20 * T >= 1998 + P : 20 * T > 1998 + P };
-}
-function swallowRow(text, mode, T, expectThrow) {
-    return async () => {
-        const { R, st, outer, w, P, thrown } = await buildSwallow(text, mode, T);
-        assert.equal(thrown, expectThrow, "row is built on the wrong side of the threshold (P " + P + ")");
-        st.on = true;
-        const err = tr(() => R.dispose(outer));
-        st.on = false;
-        assert.equal(w.caught, T, "every nested throw swallowed");
-        if (expectThrow) { assert.equal(err, MSG); assert.notEqual(R.nodeId(outer), undefined); }
-        else { assert.equal(err, "none"); assert.equal(R.nodeId(outer), undefined); }
-    };
-}
-// the first T (from 90) whose outer walk is over the threshold, minus 1: the largest passing T, from the pool the row really has (P grows in chunks)
-async function threshold(mode) {
-    for (let T = 90; T < 400; T++) if ((await buildSwallow(LOW, mode, T)).thrown) return T - 1;
-    throw new Error("no threshold");
-}
-
-// levels of independent looping nodes: each step of level k disposes the node of level k+1 and catches (rewritten from rowsN.mjs TOWER)
-const TOWER_CAP = 300000, TOWER_LIVE_CAP = 3000000;
-// B3 bound: at most (B / 20 + 2) throws can be absorbed before the outermost walk ends, each nested walk takes at most 2 B steps: n < 2 (B/20 + 2) B, B = 2000 + 1024
-const TOWER_MAX = 2 * (Math.ceil((BOUND + 1024) / 20) + 2) * (BOUND + 1024);
-function towerRow(text, levels, control) {
-    return async () => {
-        const K = await load(text), r = reg(K), CAPX = control ? TOWER_CAP : TOWER_LIVE_CAP; let on = true, n = 0, caught = 0; const X = [];
-        for (let k = 0; k < levels; k++) {
-            const a = r.signal(0), b = r.signal(0), N = r.computed(() => { a(); return b(); }); N(); X.push(N);
-            r.observeObservers(a, { onDisconnect() { if (!on || n >= CAPX) return; n++; if (k + 1 < levels) try { r.dispose(X[k + 1]); } catch { caught++; } b.set(b.peek() + 1); N.peek(); } });
-        }
-        const err = tr(() => r.dispose(X[0])); on = false;
-        if (control) { assert.equal(n, TOWER_CAP); return; }
-        assert.ok(n < TOWER_MAX, "callbacks " + n + " (max " + TOWER_MAX + ")");
-        assert.equal(err, MSG);
-        for (const N of X) tr(() => r.dispose(N));
-        assert.equal(r.stats().activeLinks, 0);
-    };
-}
-
-// ---- G4: legitimate size (B4) and the ruled throws (B5), at the REAL bound ----------------------------------------------------------------------
-const L = 150000;
-const LEGIT = {
-    "G4/deps-150000": () => { const r = reg(load.K), S = []; let c = 0; for (let i = 0; i < L; i++) { const s = r.signal(1); S.push(s); r.observeObservers(s, { onDisconnect() { c++; } }); } const N = r.computed(() => { let v = 0; for (const s of S) v += s(); return v; }); N(); return [tr(() => r.dispose(N)), c, counts(r)]; },
-    "G4/kids-150000": () => { const r = reg(load.K); let c = 0; const N = r.computed(() => { for (let i = 0; i < L; i++) r.effect(() => { r.onCleanup(() => { c++; }); }); return 0; }); N(); return [tr(() => r.dispose(N)), c, counts(r)]; },
-    "G4/kids-rerun-150000": () => { const r = reg(load.K), t = r.signal(0); let c = 0; const N = r.effect(() => { t(); for (let i = 0; i < L; i++) r.effect(() => { r.onCleanup(() => { c++; }); }); }); const e = tr(() => t.set(1)); return [e, tr(() => r.dispose(N)), c, counts(r)]; },
-    "G4/batch-of-disposals": () => { const r = reg(load.K), a = r.signal(0), X = []; for (let i = 0; i < L; i++) X.push(r.effect(() => { a(); })); return [tr(() => r.batch(() => { for (const x of X) r.dispose(x); })), counts(r)]; },
-    "G4/pool-grows": () => {
-        const r = reg(load.K), z = r.signal(0), keep = []; let made = 0;
-        const N = r.computed(() => { for (let i = 0; i < 400; i++) r.effect(() => { r.onCleanup(() => { for (let k = 0; k < L / 400; k++) { made++; keep.push(r.untrack(() => r.effect(() => { z(); }))); } }); }); return 0; });
-        N(); const e = tr(() => r.dispose(N)); const alive = counts(r); for (const x of keep) x();
-        return [e, made, alive, counts(r)];
+    return [
+        E[0] instanceof Error,
+        E[1].message === "CycleError: dispose did not settle (a cleanup or listener keeps adding children to the node)",
+        E[0].name,
+        E[0] === E[1]
+    ];
+});
+row("after five trips a disposal has the whole budget again", [5, "ok", LOW_LIMIT + 1024, "0/0"], (K) => {
+    const r = grow(K);
+    let trips = 0;
+    for (let i = 0; i < 5; i++) {
+        let n = 0;
+        if (tr(() => r.dispose(runaway(r, () => ++n < MANY))) === CYCLE) trips++;
     }
-};
-const LEGIT_WANT = {
-    "G4/deps-150000": ["none", L, { signals: L, computeds: 0, effects: 0, activeNodes: L, activeLinks: 0 }],
-    "G4/kids-150000": ["none", L, { signals: 0, computeds: 0, effects: 0, activeNodes: 0, activeLinks: 0 }],
-    "G4/kids-rerun-150000": ["none", "none", 2 * L, { signals: 1, computeds: 0, effects: 0, activeNodes: 1, activeLinks: 0 }],
-    "G4/batch-of-disposals": ["none", { signals: 1, computeds: 0, effects: 0, activeNodes: 1, activeLinks: 0 }],
-    // 400 cleanups x 375 new effects each; each new effect reads z: L effects + z, 1 link each
-    "G4/pool-grows": ["none", L, { signals: 1, computeds: 0, effects: L, activeNodes: L + 1, activeLinks: L }, { signals: 1, computeds: 0, effects: 0, activeNodes: 1, activeLinks: 0 }]
-};
-// B5: ONE callback, once, after which the node holds 150000 sources / children
-function onceDeps(K) {
-    const r = reg(K), S = []; for (let i = 0; i < L; i++) S.push(r.signal(1));
-    const p = r.signal(0), w = r.signal(0); let cb = 0;
-    const N = r.computed(() => { p(); let v = 0; if (w()) for (const s of S) v += s(); return v; }); N();
-    r.observeObservers(p, { onDisconnect() { if (cb) return; cb++; w.set(1); N.peek(); } });
-    const err = tr(() => r.dispose(N)), live = r.nodeId(N) !== undefined, second = tr(() => r.dispose(N));
-    return { err, cb, live, second, gone: r.nodeId(N) === undefined, links: r.stats().activeLinks };
-}
-function onceKids(K) {
-    const r = reg(K); let cb = 0, cl = 0;
-    const N = r.computed(() => { r.effect(() => { r.onCleanup(() => { cb++; r.runWithOwner(N, () => { for (let i = 0; i < L; i++) r.effect(() => { r.onCleanup(() => { cl++; }); }); }); }); }); return 0; }); N();
-    const err = tr(() => r.dispose(N)), live = r.nodeId(N) !== undefined, second = tr(() => r.dispose(N));
-    return { err, cb, live, second, gone: r.nodeId(N) === undefined, effects: r.stats().effects };
-}
-// small pools with the throw policy: the capacity error is the control's, the guard never speaks
-function smallPool(K, site) {
-    const r = K.createRegistry({ maxNodes: 32, maxLinks: 64, onCapacityExceeded: "throw" }), x = r.signal(0), keep = []; let c = 0, on = false, busy = false, N;
-    const kid = () => r.effect(() => { r.onCleanup(act); });
-    function act() {
-        if (!on || busy || c >= 100000) return;
-        busy = true; try { step(); } finally { busy = false; }
-    }
-    function step() {
-        c++;
-        if (site === "kids") { r.runWithOwner(N, kid); r.runWithOwner(N, kid); }
-        else { keep.push(r.effect(() => { x(); })); x.set(c); N.peek(); }
-    }
-    if (site === "kids") N = r.computed(() => { kid(); return 0; });
-    else { const a = r.signal(0); N = r.computed(() => { a(); return x(); }); r.observeObservers(a, { onDisconnect: act }); }
-    N(); on = true;
-    const err = tr(() => r.dispose(N)); on = false;
-    return { err, c, counts: counts(r) };
-}
-
-// ---- G5: the counter is preset (past 2^31, past 2^32); walks that start later are not affected ---------------------------------------------
-function debtRow(text, preset) {
-    return async () => {
-        const K = await load(withPreset(text, preset)), r = reg(K), k = r.signal(0), m = r.signal(0); let cl = 0;
-        // an owner with 3 children (each reads m: a dep link, so the dep walk of every child runs too), re-read 4 times at top level
-        const O = r.computed(() => { const v = k(); for (let i = 0; i < 3; i++) r.effect(() => { m(); r.onCleanup(() => { cl++; }); }); return v; });
-        const vals = [O()]; for (let i = 1; i <= 4; i++) { k.set(i); vals.push(O()); }
-        // an owner effect run by a scheduler
-        let run, body = 0;
-        r.effect(() => { k(); body++; r.effect(() => { m(); }); }, { scheduler: (f) => { run = f; } });
-        run(); k.set(9); const schedErr = tr(run);
-        // destroy, then a fresh owner
-        const dErr = tr(() => r.destroy());
-        const k2 = r.signal(0), P = r.computed(() => { const v = k2(); r.effect(() => {}); return v; }); P(); k2.set(5);
-        const fresh = val(() => P());
-        const log = [], x = r.signal(0); r.effect(() => { log.push(x()); }); x.set(1);
-        assert.deepEqual(vals, [0, 1, 2, 3, 4]);
-        assert.equal(cl, 12);
-        assert.deepEqual([body, schedErr, dErr, fresh], [2, "none", "none", "v:5"]);
-        assert.deepEqual(log, [0, 1], "no bracket left open");
-        assert.equal(snapState(r), "snap ok");
-    };
-}
-// bracket rows: a cascade at top level runs as a batch (two child cleanups write s; the effect sees one value), inside a user batch it must not close it
-function bracketRow(text, where) {
-    return async () => {
-        const K = await load(text), r = reg(K), k = r.signal(0), m = r.signal(0), s = r.signal(0), log = [];
-        if (where === "after-trip") {
-            const st = { on: true, n: 0 }, N = looper(r, st); tr(() => r.dispose(N)); st.on = false;
-        }
+    return [trips, ...addOnce(grow(K), LOW_LIMIT + 1024)];
+});
+row("destroy() of another registry inside an open operation gives no budget back", ["ok", "ok", "THROW one"], (K) => {
+    const r = KR(K), q = KR(K), a = add3000(q), b = add3000(r);
+    let l;
+    const e = r.effect(() => { r.onCleanup(() => { l = [tr(() => a.e()), tr(() => q.destroy()), tr(() => b.e())]; }); });
+    tr(() => e());
+    const c = add3000(r);
+    return [l[0], l[1], l[2] === CYCLE && b.c === 0 && tr(() => c.e()) === "ok" ? "THROW one" : l[2] + " " + b.c];
+});
+// a cascade at top level is one batch, a cascade inside a user batch does not close it, and the same after a trip
+for (const where of ["top", "batch", "after-trip"])
+    row("bracket " + where, [where === "batch" ? "0" : "0,2", "0,2", "0,1"], (K) => {
+        const r = grow(K), k = r.signal(0), s = r.signal(0), x = r.signal(0), log = [], seen = [];
+        let n = 0, inside;
+        if (where === "after-trip") tr(() => r.dispose(runaway(r, () => ++n < MANY)));
         r.effect(() => { log.push(s()); });
-        const O = r.computed(() => { const v = k(); for (let i = 0; i < 2; i++) r.effect(() => { m(); r.onCleanup(() => { s.set(s.peek() + 1); }); }); return v; });
-        O();
-        if (where === "top") { k.set(1); O(); assert.deepEqual(log, [0, 2]); }
+        const c = r.computed(() => {
+            const v = k();
+            if (v === 0)
+                for (let i = 0; i < 2; i++)
+                    r.effect(() => { r.onCleanup(() => { s.set(s.peek() + 1); }); });
+            return v;
+        });
+        c();
+        if (where === "batch")
+            r.batch(() => {
+                k.set(1);
+                c();
+                inside = log.join();
+            });
         else {
-            let inside; r.batch(() => { k.set(1); O(); inside = log.join(); });
-            assert.equal(inside, "0", "the user batch is still open");
-            assert.deepEqual(log, [0, 2]);
+            k.set(1);
+            c();
+            inside = log.join();
         }
-        const x = r.signal(0), seen = []; r.effect(() => { seen.push(x()); }); x.set(1);
-        assert.deepEqual(seen, [0, 1], "no bracket left open");
-    };
-}
-// a callback that disposes with a swallow, after which an unrelated pair of writes: the next, fresh walk is not affected (B3, later start)
-function laterRow(text, preset) {
-    return async () => {
-        const K = await load(preset ? withPreset(text, preset) : text), r = reg(K);
-        const st = { on: true, n: 0 }, N = looper(r, st); let trips = 0;
-        for (let i = 0; i < 5; i++) { N.me.n = 0; if (tr(() => r.dispose(N)) === MSG) trips++; }
-        st.on = false;
-        assert.equal(trips, 5);
-        // a legitimate walk of 1500 deps (below 2000 + P) after 5 trips (debt 5 x 20 steps): the budget of a new walk is the full bound
-        const S = []; for (let i = 0; i < 1500; i++) S.push(r.signal(i));
-        const W = r.computed(() => { let v = 0; for (const q of S) v += q(); return v; }); W();
-        assert.equal(tr(() => r.dispose(W)), "none");
-        assert.equal(r.nodeId(W), undefined);
-        assert.equal(tr(() => r.dispose(N)), "none");
-    };
-}
-
-// ---- G6: callbacks that change the state of the dying node ------------------------------------------------------------------------------------
-function flagRow(text, kind, how) {
-    return async () => {
-        const K = await load(text), r = reg(K), a = r.signal(0), b = r.signal(0), q = r.signal(0); let runs = 0, fired = false, N, h;
-        const f = () => { runs++; a(); const v = b(); if (how === "throw" && q.peek() === 1) throw new Error("BODY"); return v; };
-        const act = () => {
-            if (fired) return; fired = true;
-            if (how === "write") b.set(1);
-            else if (how === "stale") { b.set(1); q.set(1); }
-            else if (how === "throw") { q.set(1); b.set(1); tr(() => (kind === "eff" ? h() : N.peek())); }
-            else if (how === "self") r.dispose(N);
-        };
-        if (kind === "eff") { N = r.effect(f, { scheduler: (x) => { h = x; } }); h(); } else { N = r.computed(f); r.untrack(N); }
-        r.observeObservers(a, { onDisconnect: act });
-        const err = tr(() => r.dispose(N));
-        return { err, runs, gone: r.nodeId(N) === undefined, final: counts(r) };
-    };
-}
-async function flagCompare(text, kind, how) {
-    const got = await flagRow(text, kind, how)(), want = await flagRow(CONTROL, kind, how)();
-    assert.deepEqual(got, want, "equal to the control");
-    assert.equal(got.err, "none");
-    assert.equal(got.gone, true);
-    assert.deepEqual(got.final, { signals: 3, computeds: 0, effects: 0, activeNodes: 3, activeLinks: 0 });
-}
-// the second program of the flags group: an owner re-run whose child cleanup writes the owner's own dependency (the owner is computing)
-function ownerWriteRow(text) {
-    return async () => {
-        const run = async (t) => {
-            const K = await load(t), r = reg(K), k = r.signal(0), m = r.signal(0); let body = 0;
-            const O = r.effect(() => { k(); body++; r.effect(() => { m(); r.onCleanup(() => { if (k.peek() < 3) k.set(k.peek() + 1); }); }); });
-            k.set(1); const e = tr(() => k.set(2));
-            return { e, body, final: counts(r), snap: snapState(r), h: health(r) };
-        };
-        assert.deepEqual(await run(text), await run(CONTROL));
-    };
-}
-
-function ownerWriteCRow(text) {
-    return async () => {
-        const run = async (t) => {
-            const K = await load(t), r = reg(K), k = r.signal(0), m = r.signal(0); let body = 0, once = true;
-            const O = r.computed(() => { const v = k(); body++; r.effect(() => { m(); r.onCleanup(() => { if (once) { once = false; k.set(10); } }); }); return v; });
-            const v0 = O(); k.set(1); const v1 = O(), b1 = body, v2 = O(), b2 = body;
-            return { v0, v1, b1, v2, b2, final: counts(r), snap: snapState(r), h: health(r) };
-        };
-        const got = await run(text);
-        assert.deepEqual(got, await run(CONTROL));
-        assert.equal(got.b2, got.b1, "a clean computed does not run again");
-    };
-}
-// SIBLING/next (rowsH.mjs): five sibling effects, the cleanups of 0, 2, 4 and 3 dispose the next one; the owner list must stay sound
-function siblingRow(text) {
-    return async () => {
-        const K = await load(text), r = reg(K), L = [], kids = [];
-        const O = r.effect(() => { for (let i = 0; i < 5; i++) kids.push(r.effect(() => { r.onCleanup(() => { L.push(i); if (i % 2 === 0 || i === 3) { const j = i === 4 ? 3 : i + 1; if (kids[j]) r.dispose(kids[j]); } }); })); });
-        const e = tr(() => r.dispose(O));
-        assert.equal(e, "none");
-        assert.deepEqual(L, [4, 3, 2, 1, 0]);
-        assert.deepEqual(counts(r), ZERO);
-    };
-}
-// SELF/pin (rowsH.mjs) with an owned child: a node disposed from its own body (disposeOwned runs on a COMPUTING node), a stranger created in the same frame, the rest of the body reads
-function selfPinRow(text, eff) {
-    return async () => {
-        const run = async (t) => {
-            const K = await load(t), r = reg(K, { maxNodes: 64 }), a = r.signal(0), q = r.signal(0); let on = false, N, E, runs = 0;
-            const f = () => { a(); if (on) { on = false; r.effect(() => {}); r.dispose(N); E = r.untrack(() => r.effect(() => { runs++; q(); })); a(); q(); } return 1; };
-            N = eff ? r.effect(f) : r.computed(f); if (!eff) N();
-            on = true; const e = tr(() => { a.set(1); if (!eff) N(); });
-            const r0 = runs; q.set(1); q.set(2);
-            return { e, r0, runs, c: counts(r), then: tr(() => r.dispose(E)), c2: counts(r) };
-        };
-        const got = await run(text);
-        assert.deepEqual(got, await run(CONTROL));
-        assert.equal(got.r0, 1); assert.equal(got.runs, 3);   // the stranger runs once at creation and once per write
-    };
-}
-// ---- rows by name ---------------------------------------------------------------------------------------------------------------------------------
-const ROWS = new Map();   // name -> (text) => async function that asserts
-const add = (name, make) => ROWS.set(name, make);
-for (const site of SITES) for (const eff of [0, 1]) for (const ctx of CTX) if (!NOLOOP(site, ctx)) {
-    const id = site + "/" + (eff ? "eff" : "comp") + "/" + ctx;
-    add("G1/" + id, (text) => g1Row(text, site, eff, ctx));
-}
-for (const site of SITES) {
-    add("G2L/" + site, (text) => exactRow(text, site, BOUND, false));
-    add("G2L-grow/" + site, (text) => exactRow(text, site, BOUND, true));
-}
-const T_DEP = await threshold("dep"), T_CHILD = await threshold("child");
-for (const [mode, T0] of [["dep1", T_DEP], ["dep2", T_DEP], ["child", T_CHILD]]) {
-    add("SW/" + mode + "/pass", (text) => swallowRow(text, mode, T0, false));
-    add("SW/" + mode + "/throw", (text) => swallowRow(text, mode, T0 + 1, true));
-}
-add("TOWER/2", (text) => towerRow(text, 2, false)); add("TOWER/3", (text) => towerRow(text, 3, false));
-add("LATER/clean", (text) => laterRow(text, 0));
-for (const p of [2147200000, 2147484000, 4294967296]) { add("G5/" + p, (text) => debtRow(text, p)); add("LATER/" + p, (text) => laterRow(text, p)); }
-add("G5/0", (text) => debtRow(text, 0));
-add("BRACKET/top", (text) => bracketRow(text, "top"));
-add("BRACKET/clean-batch", (text) => bracketRow(text, "batch"));
-add("BRACKET/after-trip", (text) => bracketRow(text, "after-trip"));
-for (const kind of ["eff", "comp"]) for (const how of ["write", "stale", "throw", "self"]) add("G6/" + kind + "/" + how, (text) => () => flagCompare(text, kind, how));
-add("G6/owner-write", (text) => ownerWriteRow(text));
-add("G6/owner-write-c", (text) => ownerWriteCRow(text));
-add("SIBLING/next", (text) => siblingRow(text));
-add("SELF/pin/eff", (text) => selfPinRow(text, 1)); add("SELF/pin/comp", (text) => selfPinRow(text, 0));
-
-// returns the names of the rows of `names` that fail on `text`
-async function failing(names, text) {
-    const bad = [];
-    for (const n of names) { try { await ROWS.get(n)(text)(); } catch { bad.push(n); } }
-    return bad;
-}
-
-// ---- the tests ------------------------------------------------------------------------------------------------------------------------------------
-const FILE = new URL(import.meta.url).pathname;
-// G0: on 226df6be the whole file is red at load (the count-checked anchors are missing there); the CONTROL (live text, both guard lines removed) stands for that engine.
-it("G0 the control has no guard: no walkDebt comparison is left, the live text has exactly two", () => {
-    assert.equal(CONTROL.split("< walkDebt) throwWalkCycle()").length - 1, 0);
-    assert.equal(ENGINE.split("< walkDebt) throwWalkCycle()").length - 1, 2);
-});
-describe("F-LATE-2 G0: the control (both guard lines removed) loops on every probe row", () => {
-    for (const site of SITES) for (const eff of [0, 1]) for (const ctx of CTX) if (!NOLOOP(site, ctx)) {
-        it("G0 " + site + "/" + (eff ? "eff" : "comp") + "/" + ctx + ": the loop reaches the probe cap", g0Row(site, eff, ctx));
-    }
-    it("G0 tower of 2 levels reaches the cap on the control", towerRow(CONTROL, 2, true));
-});
-describe("F-LATE-2 G1: after the throw the state is the state after a throwing callback (#56)", () => {
-    for (const [name, make] of ROWS) if (name.startsWith("G1/")) it(name + ": " + MSG.slice(0, 20) + ", node live, state equal to the boom row", make(LOW));
-});
-describe("F-LATE-2 G2: exact number of callbacks = bound + P", () => {
-    for (const site of SITES) {
-        it("G2 real bound " + site + ": exactly 100000 + P callbacks, message exact, second dispose back to the baseline", exactRow(ENGINE, site, 100000, false));
-        it("G2L " + site + " (bound 2000)", ROWS.get("G2L/" + site)(LOW));
-        it("G2L-grow " + site + " (bound 2000, the pool grows during the walk: P is the pool at the start)", ROWS.get("G2L-grow/" + site)(LOW));
-    }
-});
-describe("F-LATE-2 G3: nested walks that swallow the throws", () => {
-    it("G3 threshold sanity: both thresholds are positive and near 100 throws (bound / 20 steps)", () => { assert.ok(T_DEP >= 100 && T_DEP < 200); assert.ok(T_CHILD >= 100 && T_CHILD < 200); });
-    for (const mode of ["dep1", "dep2", "child"]) {
-        it("G3 " + mode + ": T swallowed throws pass (20 T <= 1998 + P)", ROWS.get("SW/" + mode + "/pass")(LOW));
-        it("G3 " + mode + ": one more throw ends the outer walk (dep2: the loopers live in ANOTHER registry)", ROWS.get("SW/" + mode + "/throw")(LOW));
-    }
-    it("G3 tower of 2 levels ends below the cap", ROWS.get("TOWER/2")(LOW));
-    it("G3 tower of 3 levels ends below the cap", ROWS.get("TOWER/3")(LOW));
-});
-describe("F-LATE-2 G4: legitimate size never throws (B4), the ruled throws do (B5), capacity errors are the control's", () => {
-    for (const [name, f] of Object.entries(LEGIT)) {
-        it(name + " at the real bound", async () => { load.K = await load(ENGINE); assert.deepEqual(f(), LEGIT_WANT[name]); });
-    }
-    it("G4 ONE callback gives the node 150000 links: throws (B5), node live, the second dispose finishes", async () => {
-        assert.deepEqual(onceDeps(await load(ENGINE)), { err: MSG, cb: 1, live: true, second: "none", gone: true, links: 0 });
+        r.effect(() => { seen.push(x()); });
+        x.set(1);
+        return [inside, log.join(), seen.join()];
     });
-    it("G4 ONE callback gives the node 150000 children: throws (B5), node live, the second dispose finishes", async () => {
-        assert.deepEqual(onceKids(await load(ENGINE)), { err: MSG, cb: 1, live: true, second: "none", gone: true, effects: 0 });
+// rows of the old file that hold on both engines
+row("five siblings, each cleanup disposes the next one", ["ok", "4,3,2,1,0", "0/0/0/0"], (K) => {
+    const r = grow(K), log = [], kids = [];
+    const e = r.effect(() => {
+        for (let i = 0; i < 5; i++)
+            kids.push(
+                r.effect(() => {
+                    r.onCleanup(() => {
+                        log.push(i);
+                        if (i % 2 === 0 || i === 3) r.dispose(kids[i === 4 ? 3 : i + 1]);
+                    });
+                })
+            );
     });
-    for (const site of ["kids", "links"]) {
-        it("G4 small pool, throw policy, " + site + ": the capacity error and the state equal the control, never the guard", async () => {
-            const got = smallPool(await load(ENGINE), site), want = smallPool(await load(CONTROL), site);
-            assert.deepEqual(got, want);
-            assert.ok(got.err.startsWith("CapacityError") || got.err.toLowerCase().includes("capacity") || got.err.includes("exceeded"), got.err);
-            assert.notEqual(got.err, MSG);
+    return [tr(() => r.dispose(e)), log.join(), counts(r)];
+});
+for (const eff of [true, false])
+    row("disposed from its own body, a stranger in the same frame: " + (eff ? "effect" : "computed"), ["ok", 1, 3, "2/0/1/1", "2/0/0/0"], (K) => {
+        const r = grow(K, 64), a = r.signal(0), q = r.signal(0);
+        let on = false, N, E, runs = 0;
+        const body = () => {
+            a();
+            if (on) {
+                on = false;
+                r.effect(() => {});
+                r.dispose(N);
+                E = r.untrack(() =>
+                    r.effect(() => {
+                        runs++;
+                        q();
+                    })
+                );
+                a();
+                q();
+            }
+            return 1;
+        };
+        N = eff ? r.effect(body) : r.computed(body);
+        if (!eff) N();
+        on = true;
+        const e = tr(() => {
+            a.set(1);
+            if (!eff) N();
         });
-    }
+        const first = runs;
+        q.set(1);
+        q.set(2);
+        const c = counts(r);
+        r.dispose(E);
+        return [e, first, runs, c, counts(r)];
+    });
+// old G6 owner-write: the re-run reads what its child's cleanup wrote, and does not run once more for it
+row("an effect re-run whose child cleanup writes its source", [2, "ok", 2, 2, "4/2"], (K) => {
+    const r = grow(K), k = r.signal(0), m = r.signal(0);
+    let runs = 0;
+    r.effect(() => {
+        k();
+        runs++;
+        r.effect(() => {
+            m();
+            r.onCleanup(() => { if (k.peek() < 3) k.set(k.peek() + 1); });
+        });
+    });
+    k.set(1);
+    const n = runs;
+    return [n, tr(() => k.set(2)), runs, k.peek(), live(r)];
 });
-describe("F-LATE-2 G5: the counter preset: walks that start later are not affected", () => {
-    for (const n of [0, 2147200000, 2147484000, 4294967296]) it("G5 preset " + n + ": owner re-read 4 times, scheduled owner effect, destroy then a fresh owner: all healthy", ROWS.get("G5/" + n)(LOW));
-    for (const n of ["clean", 2147200000, 2147484000, 4294967296]) it("G5 later walk after 5 trips, preset " + n + ": a legitimate 1500-dep walk is not affected", ROWS.get("LATER/" + n)(LOW));
-    it("G5 a cascade at top level runs as one bracket (both writes seen once) and closes it", ROWS.get("BRACKET/top")(LOW));
-    it("G5 a cascade inside a user batch does not close it", ROWS.get("BRACKET/clean-batch")(LOW));
-    it("G5 the same after a trip (odd or off-by-one debt would close the user batch)", ROWS.get("BRACKET/after-trip")(LOW));
-});
-describe("F-LATE-2 G6: callbacks that change the state of the dying node", () => {
-    for (const kind of ["eff", "comp"]) for (const how of ["write", "stale", "throw", "self"]) it("G6 " + kind + " / " + how + ": stats exact and equal to the control", ROWS.get("G6/" + kind + "/" + how)(LOW));
-    it("G6 an owner re-run whose child cleanup writes the owner's dependency: equal to the control", ROWS.get("G6/owner-write")(LOW));
-    it("SIBLING/next: five siblings that dispose the next one", ROWS.get("SIBLING/next")(LOW));
-    it("SELF/pin eff: disposed from its own body, a stranger takes the slot, the rest of the body reads", ROWS.get("SELF/pin/eff")(LOW));
-    it("SELF/pin comp", ROWS.get("SELF/pin/comp")(LOW));
-    it("G6 the same for a computed owner: the write inside the cascade leaves it clean (equal to the control)", ROWS.get("G6/owner-write-c")(LOW));
-});
-
-// ---- G9: rows for defects that G1-G8 let through (review-tp) ---------------------------------------------------------------------------------------
-const G9 = {
-    "G9 a dep walk that starts after its own child walk swallowed T throws has the full bound (B3)": (text) => async () => {
-    const K = await load(text), R = reg(K, { maxNodes: 2048, maxLinks: 2048 }), st = { on: false }, L = [], S = []; let caught = 0, T = 0;
-    for (let i = 0; i < 160; i++) L.push(looper(R, st)); for (let i = 0; i < 300; i++) S.push(R.signal(0));
-    const O = R.computed(() => { R.effect(() => { R.onCleanup(() => { for (let i = 0; i < T; i++) try { R.dispose(L[i]); } catch (e) { if (e.message === MSG) caught++; } }); }); for (const s of S) s(); return 0; }); O();
-    const s = R.stats(); T = Math.min(160, Math.floor((1990 + s.nodePoolPopulation) / 20));
-    assert.ok(20 * T > 2000 + s.linkPoolPopulation - 300 + 1, "wrong side: T " + T + " P " + s.nodePoolPopulation + "/" + s.linkPoolPopulation);
-    st.on = true; const err = tr(() => R.dispose(O)); st.on = false;
-    assert.equal(caught, T); assert.equal(err, "none");
- },
-    "G9 a trip inside a body: observer and owner are restored, the body still tracks and owns (B2)": (text) => async () => {
-    for (const grow of [false, true]) {
-    const K = await load(text), r = reg(K), st = { on: true }, t = r.signal(0), late = r.signal(0); let runs = 0, msg, n = 0, N;
-    if (!grow) N = looper(r, st); else { const kid = () => r.effect(() => { r.onCleanup(() => { if (st.on && ++n < 9000) r.runWithOwner(N, kid); }); }); N = r.computed(() => { kid(); return 0; }); r.untrack(N); }
-    const E = r.effect(() => { runs++; if (t() === 1) msg = tr(() => r.dispose(N)); late(); r.effect(() => {}); });
-    t.set(1); st.on = false; assert.equal(msg, MSG); late.set(1); assert.equal(runs, 3, "the body still tracks after the trip");
-    r.dispose(E); r.dispose(N); assert.deepEqual(counts(r), { signals: grow ? 2 : 4, computeds: 0, effects: 0, activeNodes: grow ? 2 : 4, activeLinks: 0 });
-    }
- },
-    "G9 destroy() of another registry inside an open walk does not give its debt back (B3)": (text) => async () => {
-    const K = await load(text), R = reg(K, { maxNodes: 2048, maxLinks: 512 }), RB = reg(K, { maxNodes: 2048, maxLinks: 512 }), st = { on: false }, L = []; let fired = false, caught = 0;
-    for (let i = 0; i <= T_DEP; i++) L.push(looper(RB, st));
-    const sw = () => { if (fired) return; fired = true; for (const N of L) try { RB.dispose(N); } catch (e) { caught++; } st.on = false; RB.destroy(); };
-    const s1 = R.signal(0), s2 = R.signal(0), O = R.computed(() => { s1(); return s2(); }); O(); R.observeObservers(s1, { onDisconnect: sw }); R.observeObservers(s2, { onDisconnect: sw });
-    st.on = true; const err = tr(() => R.dispose(O)); assert.equal(caught, T_DEP + 1); assert.equal(err, MSG);
- },
-    "G9 every trip throws a new plain Error (B1)": (text) => async () => {
-    const K = await load(text), r = reg(K), st = { on: true }, N = looper(r, st), E = []; for (let i = 0; i < 2; i++) { N.me.n = 0; try { r.dispose(N); } catch (e) { E.push(e); } } st.on = false;
-    assert.equal(Object.getPrototypeOf(E[0]), Error.prototype); assert.notEqual(E[0], E[1]);
- },
+// nodeSeq is an int32 that wraps: the window crosses 2^31 and 0
+const SEQ = "var nodeSeq = 1 | 0;";
+const WRAPS = [2147483000, -600];
+const wrapRun = async (text, seq) => {
+    const K = await load(rep(text, SEQ, "var nodeSeq = " + seq + ";"));
+    return ["program dispose", "program old_cleanups_kept", "limit-events-paired", "edge: B new nodes pass"].filter((n) => !same(n, K));
 };
-for (const p of [1073741000, 2147483000]) G9["G9 preset " + p + ": the counter passes 2^30 / 2^31 while the outer walk is open, one throw too many still ends it (B3)"] = (text) => swallowRow(withPreset(text, p), "dep1", T_DEP + 1, true);
-describe("F-LATE-2 G9: defects that G1-G8 let through", () => { for (const n of Object.keys(G9)) it(n, G9[n](LOW)); });
 
-// ---- G7: mutants of the LOW copy, each killed by a named row ---------------------------------------------------------------------------------
-const lowDep = "2000 + linkPool.length", lowChild = "2000 + nodePool.length";
-const LOW_DEP_HEAD = DEP_HEAD, LOW_CHILD_HEAD = CHILD_HEAD;
-const MUTANTS = [
-    ["dep guard off", (t) => rep(t, LOW_DEP_HEAD, "(dLink = node.headDep) !== null) {\n"), ["G1/disc/comp/top"]],
-    ["child guard off", (t) => rep(t, LOW_CHILD_HEAD, "disposed this node\n"), ["G1/grow/comp/top"]],
-    ["pool term off (dep)", (t) => rep(t, lowDep, "2000"), ["G2L/disc"]],
-    ["pool term off (child)", (t) => rep(t, lowChild, "2000"), ["G2L/grow"]],
-    ["no debt", (t) => rep(t, "walkDebt += 40;", "walkDebt += 0;"), ["SW/dep1/throw"]],
-    ["debt reset instead of added", (t) => rep(t, "walkDebt += 40;", "walkDebt = 40;"), ["SW/dep1/throw"]],
-    ["debt not in the dep start value", (t) => rep(t, "let left = walkDebt + 2 * (" + lowDep + "), dLink;", "let left = 2 * (" + lowDep + "), dLink;"), ["G5/2147200000"]],
-    ["debt not in the child start value", (t) => rep(t, "left = walkDebt + 2 * (" + lowChild + ");", "left = 2 * (" + lowChild + ");"), ["G5/2147200000"]],
-    ["left |= 1 for left++", (t) => rep(t, "{ left++; batchEpoch", "{ left |= 1; batchEpoch"), ["G5/2147484000"]],
-    ["no bit", (t) => rep(t, "{ left++; batchEpoch", "{ batchEpoch"), ["BRACKET/top"]],
-    ["odd debt unit", (t) => rep(t, "walkDebt += 40;", "walkDebt += 41;"), ["BRACKET/after-trip"]],
-    ["step 1", (t) => rep(t, "(left -= 2)", "(left -= 1)", 2), ["G2L/disc"]],
-    ["closing test left !== 0", (t) => rep(t, "if ((left & 1) !== 0)", "if (left !== 0)"), ["BRACKET/clean-batch"]],
-    ["dep guard after the unlink", (t) => rep(rep(t, LOW_DEP_HEAD, "(dLink = node.headDep) !== null) {\n"), "            freeLink(dLink, node, dLink.source);", "            " + STEP + "\n            freeLink(dLink, node, dLink.source);"), ["G1/disc/comp/top"]],
-    ["child guard after the unlink", (t) => rep(rep(t, LOW_CHILD_HEAD, "disposed this node\n"), "                disposeNode(child);\n            }\n        } finally", "                " + STEP + "\n                disposeNode(child);\n            }\n        } finally"), ["G1/grow/comp/top"]],
-    ["live pool in the bound (dep)", (t) => rep(rep(t, "let left = walkDebt + 2 * (" + lowDep + "), dLink;", "let left = walkDebt + 2 * 2000, dLink;"), LOW_DEP_HEAD, "(dLink = node.headDep) !== null) {\n            if ((left -= 2) < walkDebt - 2 * linkPool.length) throwWalkCycle();\n"), ["G2L-grow/disc"]],
-    ["live pool in the bound (child)", (t) => rep(rep(t, "left = walkDebt + 2 * (" + lowChild + ");", "left = walkDebt + 2 * 2000;"), LOW_CHILD_HEAD, "disposed this node\n                if ((left -= 2) < walkDebt - 2 * nodePool.length) throwWalkCycle();\n"), ["G2L-grow/grow"]],
-    ["prevDep not cleared", (t) => rep(t, "if (dLink.nextDep !== null) dLink.nextDep.prevDep = null; else node.tailDep = null;", "if (dLink.nextDep === null) node.tailDep = null;"), ["G1/disc/comp/reset"]],
-    ["prevOwned not cleared", (t) => rep(t, "if (child.nextOwned !== null) child.nextOwned.prevOwned = null;", ""), ["SIBLING/next"]],
-    ["walkDebt inside createRegistry", (t) => rep(rep(t, DEBT_VAR, ""), "    function throwWalkCycle()", "    let walkDebt = 0;\n    function throwWalkCycle()"), ["SW/dep2/throw"]]
-];
-// The mutant `const f = node.flags & ~8` in disposeNode (a running node freed without its pin) is not separable by a row here (SELF/pin/eff and /comp do not see it); it is
-// killed by the existing tests test/35, 58, 124, 125 and 126.
-describe("F-LATE-2 G7: mutants of the low-bound copy are killed by their named row; the live text fails none of the rows", () => {
-    it("G7 live (low-bound copy) fails no row of the mutant row sets", async () => {
-        const names = [...new Set(MUTANTS.flatMap((m) => m[2]))];
-        for (const n of names) assert.ok(ROWS.has(n), "unknown row " + n);
-        assert.deepEqual(await failing(names, LOW), []);
-    });
-    for (const [name, edit, rows] of MUTANTS) {
-        it("G7 mutant '" + name + "' is killed by " + rows.join(", "), async () => {
-            const bad = await failing(rows, edit(LOW));
-            assert.deepEqual(bad, rows);
-        });
-    }
-});
-
-// ---- G8: the pool grows ("grow") ----------------------------------------------------------------------------------------------------------------
-// Each child cleanup adds TWO children to the runaway owner N, every time. One walk ends at the bound. KNOWN (LEDGER #143): the bound contains the pool length, and a
-// trip leaves its children live, so a program or an engine loop that starts the disposal again does so from a larger pool; at the real bound that runs out of memory.
-// A KNOWN row that goes red because it no longer reaches the cap is an improvement: move it to the rows that end, and take it off the list in LEDGER and docs.
-const G8_CAP = 60000;
-const LOW_TRIPS = LOW + "\nexport function trips() { return walkDebt / 40; }\n";
-async function growRow(text, kase) {
-    const K = await load(text), r = reg(K, { onCapacityExceeded: "grow", maxNodes: 1024, maxLinks: 4096 });
-    const s = r.signal(0), g = r.signal(0);
-    let c = 0, on = true, hit = false, peak = 0, inc = null, N = null, go;
-    const act = (owner) => { if (!on) return; if (++c >= G8_CAP) { on = false; hit = true; peak = r.stats().activeNodes; return; } if (inc !== null) inc(); for (let i = 0; i < 2; i++) r.runWithOwner(owner, () => kid(owner)); };
-    const kid = (owner) => { r.effect(() => { r.onCleanup(() => act(owner)); }); };
-    const runaway = () => { const n = r.computed(() => 1); n(); r.runWithOwner(n, () => kid(n)); return n; };
-    const owned = () => r.computed(() => { const v = s(); if (on) kid(r.getOwner()); return v; });
-    const write = () => { s.set(s.peek() + 1); };
-    if (kase === "dispose") { N = runaway(); go = () => r.dispose(N); }
-    else if (kase === "owner-read") { N = owned(); N(); go = () => { s.set(1); N(); }; }
-    else if (kase === "reset") { N = runaway(); go = () => r.reset(); }
-    else if (kase === "never-run") { N = r.computed(() => 1); r.runWithOwner(N, () => kid(N)); go = () => N(); }
-    else if (kase === "effect-writes-source") { r.effect(() => { s(); if (on) kid(r.getOwner()); }); inc = write; go = () => s.set(1); }
-    else if (kase === "computed-writes-source") { N = owned(); r.effect(() => { N(); }); inc = write; go = () => s.set(1); }
-    else if (kase === "body-disposes-effect" || kase === "body-disposes-computed") {
-        N = runaway(); inc = write;
-        const body = () => { const v = s(); if (g() > 0 && on) r.dispose(N); return v; };
-        if (kase === "body-disposes-effect") { r.effect(() => { body(); }); go = () => g.set(1); }
-        else { const P = r.computed(body); P(); go = () => { g.set(1); P(); }; }
-    } else if (kase === "ring") {
-        let arm = false; const t = r.signal(0);
-        r.effect(() => { s(); if (on && arm) kid(r.getOwner()); }); r.effect(() => { t(); if (on && arm) r.untrack(write); });
-        arm = true; s.set(1); inc = () => { t.set(t.peek() + 1); }; go = () => s.set(5);
-    } else if (kase === "reset-shared") { N = runaway(); for (let i = 0; i < 8; i++) r.effect(() => { r.onCleanup(() => { tr(() => r.dispose(N)); }); }); go = () => r.reset(); }
-    else throw new Error("no case " + kase);
-    const p0 = r.stats().nodePoolPopulation, err = tr(go), live = r.stats().activeNodes, trips = K.trips === undefined ? 0 : K.trips();
-    on = false; inc = null;
-    const again = tr(() => r.reset());
-    return { c, p0, hit, peak, err, live, trips, again, after: counts(r), health: health(r) };
+// ---- the tests --------------------------------------------------------------------------------------------------------------------------------
+const run = (name, K) => { try { return ROWS.get(name).program(K); } catch (e) { return ["ROW THREW " + em(e)]; } };
+function same(name, K) {
+    try {
+        assert.deepEqual(run(name, K), ROWS.get(name).want);
+        return true;
+    } catch { return false; }
 }
-const G8_KNOWN = ["reset", "never-run", "effect-writes-source", "computed-writes-source", "body-disposes-effect", "body-disposes-computed", "ring", "reset-shared"];
-describe("F-LATE-2 G8: policy grow, two new children per cleanup", () => {
-    it("G8 control: without the guard a plain dispose reaches the cap", async () => { const o = await growRow(CONTROL, "dispose"); assert.equal(o.hit, true); });
-    for (const kase of ["dispose", "owner-read"]) it("G8 " + kase + " ends after one walk: bound + P callbacks, then the registry empties", async () => {
-        const o = await growRow(LOW_TRIPS, kase);
-        assert.deepEqual({ c: o.c, hit: o.hit, err: o.err, trips: o.trips, live: o.live > o.c, again: o.again, after: o.after, health: o.health },
-            { c: BOUND + o.p0, hit: false, err: MSG, trips: 1, live: true, again: "none", after: ZERO, health: "health ok" });
-    });
-    for (const kase of G8_KNOWN) it("G8 KNOWN (#143, grow only) " + kase + ": the disposal starts again from a larger pool", async () => {
-        const o = await growRow(LOW_TRIPS, kase);
-        assert.deepEqual({ hit: o.hit, again: o.again, after: o.after, health: o.health }, { hit: true, again: "none", after: ZERO, health: "health ok" });
-        assert.ok(o.trips >= 3 && o.peak > G8_CAP / 2, "several trips, growing: trips " + o.trips + " live at the cap " + o.peak);
-    });
+describe("the limit of a disposal that never settles (R-2, R-7)", () => {
+    for (const [name, { want, program, M }] of ROWS)
+        it(name, () => { assert.deepEqual(program(M), want); });
 });
+if (!OVERRIDE) {
+    describe("nodeSeq wraps inside the window", () => {
+        for (const seq of WRAPS)
+            it("nodeSeq starts at " + seq, async () => { assert.deepEqual(await wrapRun(LOW_TEXT, seq), []); });
+        it("mutant: the birth test without the wrap is caught", async () => {
+            assert.deepEqual(await wrapRun(rep(LOW_TEXT, "((c.id - tdSeq) | 0) >= 0", "c.id >= tdSeq"), 2147483000), [
+                "program dispose",
+                "program old_cleanups_kept",
+                "limit-events-paired"
+            ]);
+        });
+    });
+    describe("must-fail control: without the limit no runaway program ends", () => {
+        const NOLIMIT = rep(rep(LOW_TEXT, CHECK_CHILD, "false) { mute = c;"), CHECK_TOP, "false) mute = n;");
+        for (const name of Object.keys(PROGRAMS))
+            it(name + (name === "self_oncleanup" ? " ends by itself" : " reaches the cap of its counter"), async () => {
+                const got = runProgram(await load(NOLIMIT), name, Math.min(PROGRAMS[name][0], MANY));
+                assert.equal(got[0], name === "self_oncleanup" ? 1 : "CAP");
+            });
+    });
+    const FRESH = "if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1;",
+        REST = "if (--tdWalks === 0) tdBudget -= (nodeSeq - tdSeq) | 0;";
+    const NOT_SILENT = "(mute === null || ((tdBudget + 5000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)";
+    const nth = (t, from, to, n, of) => {
+        let i = 0;
+        const out = rep(t, from, "\u0000", of).replace(/\u0000/g, () => (i++ === n ? to : from));
+        return out;
+    };
+    const MUTANTS = [
+        // [name, edit of the low copy, rows that must all fail]
+        ["no limit for children", (t) => rep(t, CHECK_CHILD, "false) { mute = c;"), ["limit-trip", "program dispose"]],
+        ["no limit for a node disposed directly", (t) => rep(t, CHECK_TOP, "false) mute = n;"), ["budget-sum-flush"]],
+        [
+            "pool length not in the budget",
+            (t) => rep(t, "tdBudget = 5000 + nodePool.length;", "tdBudget = 5000;", 3),
+            ["program one_for_one", "edge: B new nodes pass"]
+        ],
+        ["one off", (t) => rep(t, CHECK_CHILD, "((tdBudget - x) | 0) <= 0) { mute = c;"), ["edge: B new nodes pass", "program dispose"]],
+        ["trip without an error, child", (t) => rep(t, "mute = c; errs = tripError(errs);", "mute = c;"), ["limit-trip", "program reset"]],
+        ["trip without an error, direct", (t) => rep(t, "if (mute !== null) errs = tripError(errs);", ""), ["budget-sum-flush"]],
+        [
+            "older children lose their cleanups",
+            (t) => rep(t, "((c.id - tdSeq) | 0) >= 0 &&", ""),
+            ["limit-old-cleanups-kept", "program old_cleanups_kept"]
+        ],
+        ["an older node disposed directly loses its cleanups", (t) => rep(t, "((n.id - tdSeq) | 0) >= 0 &&", ""), ["old-direct-after-trip"]],
+        [
+            "no exemption for small disposals, child",
+            (t) => rep(t, "mute === null && x > 1000 &&", "mute === null &&"),
+            ["limit-collateral-batch", "program two_registries"]
+        ],
+        [
+            "no exemption for small disposals, direct",
+            (t) => rep(t, "if (x > 1000 && ((n.id", "if (((n.id"),
+            ["exempt-direct", "program owners5_flush"]
+        ],
+        [
+            "a stripped node still runs its cleanups",
+            (t) => rep(t, "if (mute !== null) n.cleanupFn = undefined;", "if (false) n.cleanupFn = undefined;"),
+            ["limit-trip", "edge: B + 1 new nodes trip"]
+        ],
+        ["nodes after a stripped one are stripped too", (t) => rep(t, "if (mute === n) mute = null;", ""), ["limit-old-cleanups-kept"]],
+        ["op 2 silent at the first step", (t) => nth(t, NOT_SILENT, "mute === null", 0, 2), ["limit-events-paired"]],
+        ["op 4 and onDisconnect silent at the first step", (t) => nth(t, NOT_SILENT, "mute === null", 1, 2), ["limit-events-paired"]],
+        ["op 2 never silent", (t) => nth(t, NOT_SILENT, "true", 0, 2), ["limit-op2-hook"]],
+        ["op 4 and onDisconnect never silent", (t) => nth(t, NOT_SILENT, "true", 1, 2), ["limit-second-step-mutes", "program ondisconnect_adds"]],
+        ["no new budget after a flush", (t) => rep(t, "tdFresh = tdOpen;", ""), ["limit-next-op-recharged"]],
+        ["a flush inside an open operation renews the budget", (t) => rep(t, "tdFresh = tdOpen;", "tdFresh = 0;"), ["budget-other-flush-inside"]],
+        [
+            "a budget per registry",
+            (t) =>
+                rep(
+                    t,
+                    "var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;",
+                    "var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0; var tdOpen = 0, tdFresh = 0, tdBudget = 0;"
+                ),
+            ["budget-sum-three-registries", "budget-sum-reset"]
+        ],
+        ["dispose does not charge the budget", (t) => nth(t, REST, "--tdWalks;", 0, 3), ["budget-sum-dispose"]],
+        ["a re-run does not charge the budget", (t) => nth(t, REST, "--tdWalks;", 1, 3), ["budget-sum-flush"]],
+        ["reset does not charge the budget", (t) => nth(t, REST, "--tdWalks;", 2, 3), ["budget-sum-reset"]],
+        [
+            "a trip per node instead of one error",
+            (t) => rep(t, "if (errs[errs.length - 1] instanceof WalkCycleError) return errs;", ""),
+            ["limit-trip"]
+        ]
+    ];
+    describe("mutants of the limit: each is killed by every row it names", () => {
+        for (const [name, edit, rows] of MUTANTS)
+            it(name, async () => {
+                const K = await load(edit(LOW_TEXT));
+                for (const n of rows) assert.ok(ROWS.has(n) && ROWS.get(n).M === LOW, "no such low row: " + n);
+                assert.deepEqual(
+                    rows.filter((n) => same(n, K)),
+                    [],
+                    "rows that did not see the mutant"
+                );
+            });
+    });
+}

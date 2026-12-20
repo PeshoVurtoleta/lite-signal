@@ -419,21 +419,21 @@ describe('[T2] throwing op 4 in a dispose walk (deps a, b)', () => {
         try { stop(); } catch (e) { w.got = e; }
         return w;
     }
-    // Derivation: the walk frees (a -> eff) first, op 4 throws after that edge is gone; (b -> eff) is never reached.
-    it('[T2] activeLinks === 1', red, () => { eq('T2 links', worldT2().r.stats().activeLinks, 1); });
+    // R-1 (1.6.2): a disposal finishes whatever a listener throws. The walk frees (a -> eff), op 4 throws after that edge is gone, the
+    // walk goes on: (b -> eff) is freed and the node goes back to the pool; E is thrown at the end. 1.6.1 stopped at the throw:
+    // links 1, b still observed, effects 1.
+    it('[T2] activeLinks === 0', red, () => { eq('T2 links', worldT2().r.stats().activeLinks, 0); });
     it('[T2] hasObservers(a) === false', red, () => { const w = worldT2(); eq('T2 a', w.r.hasObservers(w.a), false); });
-    it('[T2] hasObservers(b) === true', () => {
-        // pin: b's edge is not reached on frozen either (hook throws first), so b stays observed
-        const w = worldT2(); eq('T2 b', w.r.hasObservers(w.b), true);
+    it('[T2] hasObservers(b) === false', () => {
+        const w = worldT2(); eq('T2 b', w.r.hasObservers(w.b), false);
     });
-    it('[T2] stats().effects === 1 (disposal aborted, node still counted)', () => {
-        const w = worldT2(); eq('T2 effects', w.r.stats().effects, 1);
+    it('[T2] stats().effects === 0 (R-1: the disposal finished)', () => {
+        const w = worldT2(); eq('T2 effects', w.r.stats().effects, 0);
     });
     it('[T2] E surfaces (identity)', () => { eq('T2 got', worldT2().got === E, true); });
-    // Re-dispose (T0 probe, frozen column): stop() again is a no-op (the handle's own latch; F9 is out of scope): no throw, state
-    // unchanged. dispose(handle) walks again: here the hand-derived value is a clean teardown (a's edge is already gone, b's
-    // is freed): effects 0, links 0, nothing observed. Frozen probe: effects 0, links 1 (the leaked a-edge), a still observed.
-    it('[T2] stop() again does not throw (latch; pin)', () => {
+    // Dispose again: the node is gone, so stop() and dispose(handle) are no-ops: no throw, effects 0, links 0, nothing observed.
+    // (Up to 1.6.1 dispose(handle) had to finish the walk; frozen probe: links 1, the leaked a-edge, a still observed.)
+    it('[T2] stop() again does not throw (pin)', () => {
         const w = worldT2();
         let err = null;
         try { w.stop(); } catch (e) { err = e; }

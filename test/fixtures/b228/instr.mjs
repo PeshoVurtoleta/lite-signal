@@ -5,7 +5,7 @@
 // engine text through the count-checked rep() with the b229 U2 comment REMAP (instr/mkinstr-b228.mjs): a count != want THROWS, so
 // a row against an engine whose anchors moved (the before build b5289277 has none of the new unpin sites) FAILS by anchor miss.
 // Instrumented copies were (before r1) strip-equal to U2's coded-I / -Ic / -If (b229 strip-cmp; .handoff/b230/u3b2/strip-check.txt).
-// Controls (CTLIMM, CTLEARLY, CTLEIMM, CTLSRUN, CTLSNEST) are re-derived onto the CODED text; each plant bumps
+// Controls (CTLIMM, CTLEARLY, CTLEIMM, CTLSRUN, CTLSNEST, CTLREENTER) are re-derived onto the CODED text; each plant bumps
 // globalThis.__B230I.hit.<NAME> when it executes (a plant with no reach counter is void).
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,22 @@ const REMAP = [
   ["   // stranded QUEUED (no call: holds at the stack limit)\n", "   // stranded QUEUED, only on the entry's own node (R0c); no call: holds at the stack limit\n"],
   ["        while (node.gen === g && (child = node.firstOwned) !== null) {   // b227 R1a\n", "        while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child's cleanup disposed this node\n"],
 ];
+// Anchors of the 1.6.2 port (teardown). Each key is the 1.6.1 anchor, each value the same site in the port.
+const PIN = "                    pinnedHead = n;\n                } else if (sp) {\n", SPIN = "                    scopePinHead = n;\n                } else {\n";
+const COND = "                if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n                    n.nextFree = pinnedHead;";
+const LOOP = "        while (node.gen === g && (child = node.firstOwned) !== null) {\n            try { errs = teardown(";
+const D3 = (a, b) => {
+  if (a.startsWith("            pinnedHead = node;\n        } else if (")) return [PIN, PIN.replace("pinnedHead = n;", "pinnedHead = n; __ps.pins++; __pinLen++; __hw();")];
+  if (a.startsWith("            scopePinHead = node;\n        } else {")) return [SPIN, SPIN.replace("scopePinHead = n;", "scopePinHead = n; __ps.pins++; __ps.spins++; __spLen++; __hw();")];
+  if (a.startsWith("        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;")) {
+    const c = b.slice(b.indexOf("!== 0") + 5, b.indexOf(") {\n")).replace("__immArm(node)", "__immArm(n)");
+    return [COND, COND.replace("!== 0) {", "!== 0" + c + ") {")];
+  }
+  if (a.includes("(child = node.firstOwned) !== null) {")) return [LOOP, LOOP.replace("errs = teardown(", "errs = (node.gen !== g && __ps.r1aDo++, teardown)(")];
+  return null;
+};
 function rep(s, a, b, want = 1) {
+  if (s.includes("function teardown(") && want === 1) { const r = D3(a, b); if (r !== null) { a = r[0]; b = r[1]; } }
   let n = s.split(a).length - 1;
   if (n !== want) {
     let a2 = a, b2 = b;
@@ -105,6 +120,8 @@ function addR1aCtr(s) {
   const w0 = "        while ((child = node.firstOwned) !== null) {\n", w1 = "        while (node.gen === g && (child = node.firstOwned) !== null) {   // b227 R1a\n";
   const w = s.includes(w1) ? w1 : w0;
   s = rep(s, w, w + "            if (node.gen !== g) __ps.r1aDo++;\n");
+  // 1.6.2: a disposal has no such loop; its walk climbs back to the owner, which must still be dying there
+  if (s.includes("function teardown(")) s = rep(s, "                n = up;   // climb", "                if (dyingNode({ [NODE_PTR]: up, [NODE_GEN]: up.gen }) !== up) __ps.r1aDo++;\n                n = up;   // climb");
   s = rep(s, "    function runOwnCleanup(node) {\n        const cleanup = node.cleanupFn;\n",
     "    function runOwnCleanup(node) {\n        for (let __i = 0; __i < __csN; __i++) if (__cs[__i] === node && __csG[__i] !== node.gen) { __ps.r1aOwn++; break; }\n        const cleanup = node.cleanupFn;\n");
   return s;
@@ -131,9 +148,13 @@ function instrF(src, tag) {
 
 // ---- coded-text controls (applied BEFORE the instrumentation) ----
 const HIT = (n) => "globalThis.__B230I.hit." + n + "++";
+// teardown computes the scope test ahead of the pin test, behind its own COMPUTING clause; 1.6.1 asked scopeOwned after a failed pin test. The
+// two *IMM controls drop that clause too, so a running node inside a scope on it still goes to the scope pins, as on 1.6.1.
+const SP = "const sp = scopeDepth !== 0 && (f & 8 /* FLAG_COMPUTING */) === 0 && scopeOwned(n);";
+const spClause = (t, clause) => t.includes("function teardown(") ? rep(t, SP, SP.replace("(f & 8 /* FLAG_COMPUTING */) === 0 && ", clause)) : t;
 const CTL = {
   // a running node is freed at once instead of pinned (the pin condition's COMPUTING clause dropped)
-  CTLIMM: (t) => rep(t, "        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & 8 /* FLAG_COMPUTING */) !== 0 && (" + HIT("CTLIMM") + ", false)) {\n            node.nextFree = pinnedHead;"),
+  CTLIMM: (t) => rep(spClause(t, "((f & 8 /* FLAG_COMPUTING */) === 0 || true) && "), "        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & 8 /* FLAG_COMPUTING */) !== 0 && (" + HIT("CTLIMM") + ", false)) {\n            node.nextFree = pinnedHead;"),
   // refreshComputed's disposed-during-body exit releases EVERY pin at once (releasePinned at a live outer frame) instead of its own
   CTLEARLY: (t) => rep(t, "            if (node.flags === 0) { unpinOwn(node); return; }   // disposed during body", "            if (node.flags === 0) { " + HIT("CTLEARLY") + "; releasePinned(); return; }   // disposed during body"),
   // arm-immune: a node disposed while one of the 4 arms is active for it goes straight to the free list (research mkIMM, on the coded text)
@@ -141,14 +162,24 @@ const CTL = {
     let s = rep(t, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    const __am = []; let __amN = 0;\n");
     for (const A of ARMS) s = rep(s, "    function " + A + "(node) {\n", "    function " + A + "(node) {\n        __am[__amN++] = node;\n        try { return __i_" + A + "(node); } finally { __am[--__amN] = null; }\n    }\n    function __i_" + A + "(node) {\n");
     s = rep(s, "    function runFirstBody(node, isEffect) {\n", "    function __immArm(n) { for (let i = 0; i < __amN; i++) if (__am[i] === n) return true; return false; }\n    function runFirstBody(node, isEffect) {\n        for (let i = 0; i < __amN; i++) if (__am[i] === node) __am[i] = null;\n");
+    s = spClause(s, "((f & 8 /* FLAG_COMPUTING */) === 0 || __immArm(n)) && ");
     return rep(s, "        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;", "        if ((f & 8 /* FLAG_COMPUTING */) !== 0 && !(__immArm(node) && (" + HIT("CTLEIMM") + ", true))) {\n            node.nextFree = pinnedHead;");
   },
   // unpinScope also frees a RUNNING pin (ignores the kind)
   CTLSRUN: (t) => rep(t, "        if (n === null) return;\n        if (p === null) scopePinHead = n.nextFree;",
     "        if (n === null) {   // CTLS-RUN control\n            " + HIT("CTLSRUN") + ";\n            let q = null, m = pinnedHead;\n            while (m !== null && m !== node) { q = m; m = m.nextFree; }\n            if (m === null) return;\n            if (q === null) pinnedHead = m.nextFree; else q.nextFree = m.nextFree;\n            m.nextFree = freeNodeHead; freeNodeHead = m;\n            return;\n        }\n        if (p === null) scopePinHead = n.nextFree;"),
-  // disposeNode's flushCur null dropped (R0c) / severStale's gen-moved release dropped (R7a): the stage.mjs controls, here under the oracles
+  // enterDeath's (1.6.1: disposeNode's) flushCur null dropped (R0c) / severStale's gen-moved release dropped (R7a): the stage.mjs controls, here under the oracles
   CTLR0c: (t) => rep(t, "if (node === flushCur) flushCur = null;", "if (node === flushCur) " + HIT("CTLR0c") + ";"),
   CTLR7: (t) => rep(t, "} else unpinOwn(node);   // R7a (F-b224-1)", "} else { " + HIT("CTLR7") + "; }   // R7a (F-b224-1)"),
+  // a node can be disposed again while it is dying, as on 1.6.1, and nothing notices that the inner call finished it: the handle still fits (no gen
+  // bump at entry), disposeNode walks a dying node, and the outer walk does not ask whether its node is still dying. No one and no two
+  // of the three plants change an L34 row: the third still covers it. (The tests are neutralised, not deleted: test/141 b3 pins the FLAG tokens.)
+  CTLREENTER: (t) => {
+    let s = rep(t, "        node.gen = (node.gen + 1) | 0;\n        dyingCount++;\n", "        dyingCount++;\n");
+    s = rep(s, "        if (node.flags === 0 || (node.flags === 256 /* FLAG_DYING */ && !resume)) return;\n", "        if (node.flags === 0) return;\n        if (node.flags === 256 /* FLAG_DYING */) " + HIT("CTLREENTER") + ";\n");
+    s = rep(s, "            if (node.flags !== 256 /* FLAG_DYING */) errs = teardown(node, null);\n", "            if (node.flags !== 256 /* FLAG_DYING */ || true) errs = teardown(node, null);\n");
+    return rep(s, "                if (n.flags !== 256 /* FLAG_DYING */) return errs;   // a callback ran destroy(): the node is free\n", "                if (n.flags !== 256 /* FLAG_DYING */ && false) return errs;\n");
+  },
   // unpinScope without its outer-scope refusal
   CTLSNEST: (t) => rep(t, "        if (scopeDepth !== 0 && scopeOwned(node)) return;\n        let p = null, n = scopePinHead;", "        if (scopeDepth !== 0 && scopeOwned(node)) " + HIT("CTLSNEST") + ";\n        let p = null, n = scopePinHead;"),
 };
@@ -286,7 +317,9 @@ export function unwindRows(E, ctx, N = 2000, only = null) {
     else if (F === "FE" || F === "CYC") { const q = []; const X = r.effect(() => {}, { scheduler: (run) => q.push(run) });
       let k = 0; const attach = () => r.runWithOwner(X, () => r.effect(() => { r.onCleanup(() => { if (F === "CYC" && k++ < 1000) attach(); throw ERR; }); }));
       attach(); try { q.shift()(); } catch (e) { const s = String(e && e.message) + (e && e.errors ? e.errors.map((x) => x && x.message).join(",") : "");
-        if (F === "CYC" ? /CycleError/.test(s) : (e === ERR || /unwind/.test(s))) ev[F]++; else throw e; } try { X(); } catch {} }
+        // CYC (R-1, R-7): the 1000 children its cleanups add die in the same drain, each once; one flat AggregateError of the 1001 errors, no
+        // CycleError. 1.6.1: 100 capped passes, then a CycleError.
+        if (F === "CYC" ? Array.isArray(e.errors) && e.errors.length === 1001 && e.errors.every((x) => x === ERR) : (e === ERR || /unwind/.test(s))) ev[F]++; else throw e; } try { X(); } catch {} }
     else if (F === "FC") { const X = r.computed(() => 1); r.runWithOwner(X, () => r.effect(() => { r.onCleanup(() => { throw ERR; }); }));
       try { X(); } catch (e) { if (e === ERR || /unwind/.test(String(e && e.message))) ev.FC++; else throw e; } r.dispose(X); }
     else if (F === "DESTROY" && i === 0) { const a = r.signal(0); const X = r.computed(() => { a(); r.onCleanup(() => { if (a.peek() > 0) { r.destroy(); ev.DESTROY++; } }); return 1; });
@@ -375,8 +408,8 @@ export async function localsRows(E) {
   }
   const msg = lmsg, before = lbefore, afterHas = lafterHas;
   for (const pol of ["grow", "throw"]) {
-  // L-3 / L-4 dispose path: top-level (d0) or in-effect (d1) dispose(P); child C's cleanup disposes P again (re-entrant, P -> FL),
-  // then creates effect Y (onCleanup + owned child effect Z): Y pops P's slot; the outer disposeOwned / runCleanup holds P.
+  // L-3 / L-4 dispose path: top-level (d0) or in-effect (d1) dispose(P); child C's cleanup disposes P again, then creates effect Y (onCleanup +
+  // owned child effect Z). Up to 1.6.1 (and under CTLREENTER) P -> FL and Y pops P's slot under the outer walk; now a no-op, Y gets another slot.
   for (const [kindP, inner] of [["effect", "call"], ["effect", "rdispose"], ["computed", "rdispose"]]) for (const depth of ["d0", "d1"]) await row("L34/" + kindP + "/" + inner + "/" + depth, pol, async (r, log) => {
     let armed = false, Ph = null, Yh = null, Zh = null;
     const body = () => { r.effect(() => { r.onCleanup(() => { log.push("C:cleanup"); if (!armed) return; armed = false;

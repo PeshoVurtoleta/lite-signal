@@ -264,7 +264,7 @@ describe('59: sync-scheduler creation throw disposes the effect', () => {
 
     // ROWS 10-11 (b61, qa gap tests; evidence .handoff/b60-evidence/qa/gap-*.txt). Oracle: spec "a run thunk handed to a
     // scheduler that then throws is stale: firing it later is a no-op"; row 11 = row 7 with node.gen forced to 2^31-1 so
-    // the stranger's slot reuse crosses the wrap to -2^31 (white-box via the NODE_PTR symbol). Regression pins.
+    // the stranger's slot reuse crosses the wrap (white-box via the NODE_PTR symbol). Regression pins.
     it('10 run stored by a throwing scheduler is a no-op when fired later', () => {
         const r = mk(); const dep = r.signal(0); let runs = 0, saved = null;
         const res = attempt(() => r.effect(() => { runs++; dep(); }, { scheduler: (run) => { saved = run; throw boom; } }));
@@ -276,23 +276,28 @@ describe('59: sync-scheduler creation throw disposes the effect', () => {
     // Row 11 re-staged on 29731ff9 (b230 U3-PIN, as row 7): the stranger is the first allocation after run() (the pin
     // was released at the effect's own frame exit); the gen-wrap forcing is unchanged and the wrap is asserted at the
     // self-dispose (inside run()) and at the end. Red on b5289277 by the precondition; nohoist mutant KILLED (s()
-    // undefined, gen -2^31+1: the stale tail disposed the stranger).
-    it('11 row 7 across the gen wrap (2^31-1 -> -2^31)', () => {
+    // undefined: the stale tail disposed the stranger).
+    // 1.6.2 (dispose redesign, design 1 / 3): a disposal bumps gen twice, at entry and in the epilogue, so there are two places to cross
+    // the wrap: 2^31-1 at the entry (the cleanup sees -2^31, the slot ends at -2^31+1), 2^31-2 at the epilogue (2^31-1, then -2^31).
+    // 1.6.1: one bump, 2^31-1 -> -2^31.
+    for (const [from, mid, end] of [[2 ** 31 - 1, -(2 ** 31), -(2 ** 31) + 1], [2 ** 31 - 2, 2 ** 31 - 1, -(2 ** 31)]])
+    it('11 row 7 across the gen wrap (' + from + ' -> ' + mid + ' -> ' + end + ')', () => {
         const r = mk();
         const st0 = r.stats(); let f0 = st0.nodePoolPopulation - st0.activeNodes; while (f0-- > 0) r.signal(-2);
         const t = r.signal(0);
         const sym = Object.getOwnPropertySymbols(t).find((k) => typeof t[k] === 'object' && t[k] !== null);
-        const tn = t[sym]; r.dispose(t); tn.gen = 2 ** 31 - 1;          // free-list top, gen at the wrap point
-        let own = null, s = null, genAfterRun = null, stIn = null;
-        const res = attempt(() => r.effect(() => { own = r.getOwner(); r.dispose(own); }, { scheduler: (run) => {
+        const tn = t[sym]; r.dispose(t); tn.gen = from;          // free-list top, gen at the wrap point
+        let own = null, s = null, genInside = null, genAfterRun = null, stIn = null;
+        const res = attempt(() => r.effect(() => { own = r.getOwner(); r.onCleanup(() => { genInside = tn.gen; }); r.dispose(own); }, { scheduler: (run) => {
             run(); genAfterRun = tn.gen;
             const st = r.stats(); stIn = [st.nodePoolPopulation, st.activeNodes, st.effects];
             s = r.signal(7); throw boom; } }));
         assert.equal(own[sym], tn, 'precondition: effect took the forced slot');
-        assert.equal(genAfterRun, -(2 ** 31), 'the self-dispose crossed the wrap');
+        assert.equal(genInside, mid, 'the entry bump');
+        assert.equal(genAfterRun, end, 'the epilogue bump: the self-dispose crossed the wrap');
         assert.deepEqual(stIn, [512, 256, 0]);
         assert.equal(s[sym], tn, 'precondition: stranger took it after the wrap');
-        assert.equal(tn.gen, -(2 ** 31));
+        assert.equal(tn.gen, end);
         assert.equal(res.val, boom); assert.equal(s(), 7); s.set(8); assert.equal(s(), 8);
         const st = r.stats();
         assert.deepEqual([st.nodePoolPopulation, st.activeNodes, st.signals, st.effects], [512, 257, 257, 0]);

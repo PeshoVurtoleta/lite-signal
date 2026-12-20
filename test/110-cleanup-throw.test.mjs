@@ -3,9 +3,8 @@
  * RE-RUN contract (a node that has run: body skipped, error rethrown / cached, links as the last run left them).
  * The rows after them pin the BODY-FIRST contract for a node that has NOT run yet (a cleanup attached before the first
  * run with runWithOwner), rulings D-b175-1..4 of PROPOSAL-fix-cl-shape.md (research b175, shape D):
- *   - the engine disposes the still-attached owned children (repeated only after a child threw, at most
- *     maxFlushPasses passes; at the cap a CycleError joins the errors and the rest waits for the next run), runs the
- *     node's own cleanup list ONCE (entries after a throwing one are dropped, A7), runs the body ONCE, then surfaces
+ *   - the engine disposes ALL still-attached owned children, whatever their cleanups throw (1.6.2, R-1; before: repeated
+ *     passes, at most maxFlushPasses, with a CycleError at the cap), runs the node's own cleanup list ONCE (entries after a throwing one are dropped, A7), runs the body ONCE, then surfaces
  *     every error as that run's error: a computed caches E (an AggregateError when more than one error: the cleanup
  *     errors in DISPOSAL order, then the body error, O-b176-1) until its next dependency change; an effect rethrows it.
  *   - cleanups re-armed during the drain wait for the next run; a dep-less computed keeps E until disposed (D-b175-3).
@@ -18,16 +17,20 @@
  *   RED    red on r3 AND d235e505 (the row pins the new body-first behaviour).
  *   R0     red on d235e505 only (the r3 core already satisfies it; pins the re-run contract).
  *   PARITY green on all three builds (regression pin or unchanged-behaviour pin; the comment says which).
+ *   R162   rewritten for 1.6.2 (dispose redesign, the ruling id R-1 / R-7 is in the row's comment); red on every build before
+ *          it, 1.6.1 (636fa1c9) included.
  * Per-row marking is in the comment above each row; the counts per build are in
  * .handoff/b176-evidence/bt1/RED-<build>.txt.
- * Every row title starts with its [RED] / [R0] / [PARITY] tag (checked against the per-build runs: RED 52, R0 13,
- * PARITY 17 of 82 rows). PARITY rows include the unchanged A6 A8 A9 D1 R5 F1, P7, S5c, REARM S2c, A7D (dropped entry), Pa-Pj.
+ * Every row title starts with its [RED] / [R0] / [PARITY] tag (checked against the per-build runs of b176: RED 52, R0 13,
+ * PARITY 17 of 82 rows) or, since 1.6.2, [R162] (A4, A6, P3, PE, CAP, CAP5, CAPN3, Pi, B3 disposed branch, AUD-E1 A5; CAPL is new).
+ * PARITY rows include the unchanged A8 A9 D1 R5 F1, P7, S5c, REARM S2c, A7D (dropped entry), Pa-Pc, Pj.
  *
- * LEDGER #55 (FIXED by this shape) and #56 (OPEN, D-b170-4: a child whose cleanup throws is popped before its disposal
- * and stays live; rows A4, A6, P3, PE, CAP, CAPN3 pin the orphan counts as they are).
+ * LEDGER #55 (FIXED by this shape) and #56 (FIXED in 1.6.2 by ruling R-1: a disposal finishes whatever a cleanup throws. Before,
+ * a child whose cleanup threw was popped before its disposal and stayed live as an orphan; the [R162] rows below catch that
+ * coming back).
  * AUD-E1 (b177, r2 b178) adds 13 rows at the end (S1 x4, B3 message + B3 disposed-branch message, F0-E pin, F0-C, P2
  * snapshot/restore x2, A4 x2, A5 x1; header above the "AUD-E1 S1" describe). Each row's tag in its title says RED / PIN /
- * PARITY against the frozen 17ac945 / c8f6cd1e build; no row is deferred (the rows that assert the new
+ * PARITY against the frozen 17ac945 / c8f6cd1e build, [R162] (two of the 13) against 1.6.1; no row is deferred (the rows that assert the new
  * never-ran message text are red on a tree that still has the old text, by design). The A4 row is a KNOWN pin (ruling
  * Q-b177-1). One more r2 row, S1e2 (T5, [PARITY]), sits in the FIX-CL-D section beside S1e. The 82-row count above is the
  * FIX-CL-D count.
@@ -37,6 +40,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Engine under test: F_B33_ENGINE (absolute path or file: URL; the same switch as test/56), default ../Signal.js.
@@ -158,12 +164,12 @@ describe("FIX-CL: throwing re-run cleanup does not wedge (LEDGER #55)", () => {
     });
 });
 
-describe("FIX-CL: orphan of a throwing cascade / dispose cleanup stays open (LEDGER #56, D-b170-4 (a))", () => {
+describe("R-1: a throwing cleanup leaves no orphan in a cascade or a dispose (LEDGER #56, fixed in 1.6.2)", () => {
 
-    // Derived from D-b170-3 (a) + the orchestrator ruling, not probed: the parent's cascade detaches the child
-    // BEFORE its cleanup throws, so the child is a live ORPHAN (LEDGER #56, stays open). The frozen build shows
-    // the WEDGE instead (parent keeps FLAG_COMPUTING: parentRuns stays 1, effects 2), so this row is RED there.
-    it("[R0] A4 cascade: parent recovers (runs 2); the orphan of #56 stays live (effects 3)", () => {
+    // R-1: the cascade of the parent's re-run disposes the child although its cleanup throws; E skips the parent's body
+    // (D-b170-3). 1.6.1: the child stayed live as an orphan (effects 2), re-ran at p.set(2) and threw E again (effects 3).
+    // d235e505: the parent was wedged (parentRuns stays 1).
+    it("[R162] A4 cascade: the child is gone (effects 1), the parent recovers (runs 2) with one new child (effects 2)", () => {
         const r = createRegistry();
         const p = r.signal(0), q = r.signal(0);
         let parentRuns = 0;
@@ -178,14 +184,16 @@ describe("FIX-CL: orphan of a throwing cascade / dispose cleanup stays open (LED
         assert.equal(parentRuns, 1);
         assert.equal(r.stats().effects, 2);
         q.set(1);
-        assert.equal(thrown(() => p.set(1)), E);   // parent body skipped; the orphan re-runs, re-registers its cleanup
-        assert.equal(thrown(() => p.set(2)), E);   // the orphan's re-run cleanup throws (q is 1)
+        assert.equal(thrown(() => p.set(1)), E);   // parent body skipped
+        assert.equal(parentRuns, 1);
+        assert.equal(r.stats().effects, 1);        // the child is gone
+        assert.equal(thrown(() => p.set(2)), NOBODY);   // nothing is left that could throw
         assert.equal(parentRuns, 2);               // the parent ran its body: not wedged
-        // parent + orphan + the new child: the 3rd is the LEDGER #56 orphan
-        assert.equal(r.stats().effects, 3);
+        assert.equal(r.stats().effects, 2);        // the parent + its new child
     });
 
-    it("[PARITY] A6 dispose PARITY: first dispose throws E, the effect still runs on the next write, a later dispose completes", () => {
+    // R-1. Up to 1.6.1 the effect survived its first dispose: effects 1, runs [0, 1], and a 2nd dispose ran the cleanup and op 2 again.
+    it("[R162] A6 dispose: it throws E and the effect is gone; a later write runs nothing, a 2nd dispose is a no-op", () => {
         const r = createRegistry();
         const p = r.signal(0), q = r.signal(0);
         const runs = [];
@@ -199,14 +207,14 @@ describe("FIX-CL: orphan of a throwing cascade / dispose cleanup stays open (LED
         assert.equal(thrown(() => r.dispose(d)), E);
         assert.equal(cleanups, 1);
         assert.equal(op2, 1);
-        assert.equal(r.stats().effects, 1);   // the effect survives the throwing dispose (the orphan, #56)
-        assert.equal(thrown(() => p.set(1)), NOBODY);
-        assert.deepEqual(runs, [0, 1]);       // it still runs on the next write
-        q.set(0);
-        assert.equal(thrown(() => r.dispose(d)), NOBODY);
-        assert.equal(cleanups, 2);
         assert.equal(r.stats().effects, 0);
-        assert.equal(op2, 2);                 // graph op 2 (node disposed) fired once per attempt: 2
+        assert.equal(r.stats().activeLinks, 0);
+        assert.equal(thrown(() => p.set(1)), NOBODY);
+        assert.deepEqual(runs, [0]);
+        assert.equal(thrown(() => r.dispose(d)), NOBODY);   // q is still 1: a cleanup that ran again would throw
+        assert.equal(cleanups, 1);
+        assert.equal(r.stats().effects, 0);
+        assert.equal(op2, 1);                 // graph op 2 (node disposed) fires once per node
     });
 });
 
@@ -456,7 +464,19 @@ describe("FIX-CL r2: teeth for the ruled clauses", () => {
 
 const E2 = new Error("E2");
 const FLAGS_QUEUED_STALE = 68;   // FLAG_QUEUED 4 | FLAG_STALE_READ 64
-const CYCLE_TEXT = "CycleError: owned cleanups kept throwing before the body ran";   // B3 (D-AUD-2), was "... before the first run"
+const CYCLE_TEXT = "CycleError: dispose did not settle (a cleanup or listener keeps adding children to the node)";   // R-7
+// The engine with the limit of a disposal (R-7) lowered from 500,000 to 5,000 new nodes.
+async function lowLimitEngine() {
+    const src = readFileSync(new URL(ENGINE_URL), "utf8"), charge = "tdBudget = 500000 + nodePool.length;";
+    assert.equal(src.split(charge).length, 4, "the limit is charged at three places");
+    const dir = mkdtempSync(join(tmpdir(), "lite110-"));
+    try {
+        writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+        writeFileSync(join(dir, "Signal.js"), src.replaceAll(charge, "tdBudget = 5000 + nodePool.length;"));
+        copyFileSync(new URL("./Watch.js", ENGINE_URL), join(dir, "Watch.js"));
+        return await import(pathToFileURL(join(dir, "Signal.js")).href);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
 
 function rec(r, h) { const id = r.nodeId(h); return r.snapshot().nodes.find((n) => n.id === id); }
 function snapOk(r) { try { r.snapshot(); return true; } catch { return false; } }
@@ -500,7 +520,8 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         assert.equal(st.runs, 2);
     });
 
-    it("[RED] P3 owned child effect whose cleanup throws: c() E twice, body runs once; the #56 orphan stays live (PROBE: effects 1)", () => {
+    // R-1 (1.6.1: the child stayed live, effects 1).
+    it("[R162] P3 owned child effect whose cleanup throws: c() E twice, body runs once; the child is gone (effects 0)", () => {
         const r = createRegistry(); const s = r.signal(1); let runs = 0;
         const c = r.computed(() => { runs++; return s() * 10; });
         r.runWithOwner(c, () => r.effect(() => { r.onCleanup(() => { throw E; }); }));
@@ -508,7 +529,7 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         assert.equal(thrown(() => c()), E);
         assert.equal(thrown(() => c()), E);
         assert.equal(runs, 1);
-        assert.equal(r.stats().effects, 1);   // PROBE: the orphan of the throwing cascade (LEDGER #56) is still live
+        assert.equal(r.stats().effects, 0);
         s.set(2);
         assert.equal(c(), 20);
         assert.equal(runs, 2);
@@ -777,7 +798,8 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         assert.equal(st.runs, 2);
     });
 
-    it("[RED] PE two owned throwing child effects (E then E2 adopted): c() Agg [E2, E] twice (same object), then 20; runs 2, effects 2 (#56 orphans), snapshot ok", () => {
+    // R-1 (1.6.1: both children stayed live, effects 2).
+    it("[R162] PE two owned throwing child effects (E then E2 adopted): c() Agg [E2, E] twice (same object), then 20; runs 2, both children gone (effects 0), snapshot ok", () => {
         const r = createRegistry(); const s = r.signal(1); let runs = 0;
         const c = r.computed(() => { runs++; return s() * 10; });
         r.runWithOwner(c, () => { r.effect(() => { r.onCleanup(() => { throw E; }); }); r.effect(() => { r.onCleanup(() => { throw E2; }); }); });
@@ -787,7 +809,7 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         s.set(2);
         assert.equal(c(), 20);
         assert.equal(runs, 2);
-        assert.equal(r.stats().effects, 2);   // PROBE: both orphans stay live (LEDGER #56)
+        assert.equal(r.stats().effects, 0);
         assert.equal(snapOk(r), true);
     });
 
@@ -816,58 +838,78 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         assert.equal(snapOk(r), true);
     });
 
-    // ---- cap (maxFlushPasses) ----
-    it("[RED] CAP a child that re-adopts a throwing child every time: Agg of 101 (100 x E + the CycleError text), calls 100, runs 1, effects 101", () => {
+    // ---- no pass cap (R-1), the limit of a disposal (R-7) ----
+    // Up to 1.6.1 the drain retried the throwing children, at most maxFlushPasses times, then added "CycleError: owned cleanups kept
+    // throwing before the body ran" and left the rest live for the next run. Now one cascade disposes them all (R-1); maxFlushPasses
+    // does not bound it, only R-7's limit does: 500,000 new nodes + the pool length per operation.
+    // 1.6.1: calls 100, 101 errors (100 x E + the CycleError), effects 101.
+    it("[R162] CAP a child whose cleanup re-adopts a throwing child, 200 in a row (default maxFlushPasses 100): Agg of 200 x E, calls 200, runs 1, effects 0", () => {
         const r = createRegistry(); const s = r.signal(1); let runs = 0, calls = 0;
         const c = r.computed(() => { runs++; return s() * 10; });
-        const mk = () => r.runWithOwner(c, () => r.effect(() => { r.onCleanup(() => { calls++; if (calls < 1e6) mk(); throw E; }); }));
+        const mk = () => r.runWithOwner(c, () => r.effect(() => { r.onCleanup(() => { calls++; if (calls < 200) mk(); throw E; }); }));
         mk();
         const a = thrown(() => c());
-        assert.ok(a instanceof AggregateError);
-        assert.equal(a.errors.length, 101);
-        for (let i = 0; i < 100; i++) assert.equal(a.errors[i], E, "errors[" + i + "]");
-        assert.ok(a.errors[100] instanceof Error);
-        assert.equal(a.errors[100].message, CYCLE_TEXT);
-        assert.equal(calls, 100);
+        assertAgg(a, new Array(200).fill(E));
+        assert.equal(calls, 200);
         assert.equal(runs, 1);
-        assert.equal(r.stats().effects, 101);
+        assert.equal(r.stats().effects, 0);
     });
 
-    it("[RED] CAP5 maxFlushPasses 5, child re-adopts until K = 8: calls 5, errors 6 (5 x E + CycleError), runs 1 (PROBE)", () => {
+    // 1.6.1: calls 5, errors 6 (5 x E + the CycleError).
+    it("[R162] CAP5 maxFlushPasses 5, child re-adopts until K = 8: calls 8, errors 8 x E, runs 1, effects 0", () => {
         const r = createRegistry({ maxFlushPasses: 5 }); const s = r.signal(1); let runs = 0, calls = 0;
         const c = r.computed(() => { runs++; return s() * 10; });
         const mk = () => r.runWithOwner(c, () => r.effect(() => { r.onCleanup(() => { calls++; if (calls < 8) mk(); throw E; }); }));
         mk();
-        const a = thrown(() => c());
-        assert.ok(a instanceof AggregateError);
-        assert.equal(a.errors.length, 6);
-        for (let i = 0; i < 5; i++) assert.equal(a.errors[i], E, "errors[" + i + "]");
-        assert.equal(a.errors[5].message, CYCLE_TEXT);
-        assert.equal(calls, 5);
+        assertAgg(thrown(() => c()), new Array(8).fill(E));
+        assert.equal(calls, 8);
         assert.equal(runs, 1);
+        assert.equal(r.stats().effects, 0);
     });
 
-    it("[RED] CAPN3 150 finite throwing kids + an own cleanup: c() Agg of 101, kidsRun 100, own 0; then one kid per write (PROBE)", () => {
+    // R-7 in the pre-run drain, on a copy with the limit 500,000 lowered to 5,000 by a text edit (the real limit is run in
+    // test/147). Budget = 5,000 + the pool length 1,024 = 6,024 new nodes: child 6,025 is freed without its cleanup, so
+    // the cleanups of the first child and of 6,024 new ones ran: 6,025 x E, then the CycleError. The body still runs (D-b175-1).
+    it("[R162] CAPL a child that re-adopts a throwing child for ever: calls 6025, errors 6025 x E + the CycleError of R-7, runs 1, effects 0; then 20", async () => {
+        const K5 = await lowLimitEngine();
+        const r = K5.createRegistry(); const s = r.signal(1); let runs = 0, calls = 0;
+        assert.equal(r.stats().nodePoolPopulation, 1024);
+        const c = r.computed(() => { runs++; return s() * 10; });
+        const mk = () => r.runWithOwner(c, () => r.effect(() => { r.onCleanup(() => { calls++; if (calls < 1e5) mk(); throw E; }); }));
+        mk();
+        const a = thrown(() => c());
+        assert.ok(a instanceof AggregateError);
+        assert.equal(a.errors.length, 6026);
+        assert.equal(a.errors.findIndex((e) => e !== E), 6025);
+        assert.equal(a.errors[6025].message, CYCLE_TEXT);
+        assert.equal(calls, 6025);
+        assert.equal(runs, 1);
+        assert.equal(r.stats().effects, 0);
+        s.set(2);
+        assert.equal(c(), 20);
+        assert.equal(calls, 6025);
+        assert.equal(runs, 2);
+    });
+
+    // R-1: all 150 children go in the one drain, then the own cleanup runs once (D-b175-1), then the body.
+    // 1.6.1: 101 errors, kidsRun 100, own 0, 150 effects left, then E and one more child per read after a write.
+    it("[R162] CAPN3 150 throwing kids + an own cleanup: c() Agg of 150 x E, kidsRun 150, own 1, no effect left; after writes c() is 20, 30 with nothing run again", () => {
         const r = createRegistry(); const s = r.signal(1); let runs = 0, own = 0, kids = 0;
         const c = r.computed(() => { runs++; return s() * 10; });
         const e0 = r.stats().effects;
         r.runWithOwner(c, () => { for (let i = 0; i < 150; i++) r.effect(() => { r.onCleanup(() => { kids++; throw E; }); }); r.onCleanup(() => { own++; }); });
-        const a = thrown(() => c());
-        assert.ok(a instanceof AggregateError);
-        assert.equal(a.errors.length, 101);
-        assert.equal(a.errors[100].message, CYCLE_TEXT);
-        assert.equal(kids, 100);
-        assert.equal(own, 0);
-        assert.equal(r.stats().effects - e0, 150);
+        assertAgg(thrown(() => c()), new Array(150).fill(E));
+        assert.equal(kids, 150);
+        assert.equal(own, 1);
+        assert.equal(r.stats().effects - e0, 0);
         assert.equal(runs, 1);
         s.set(2);
-        assert.equal(thrown(() => c()), E);
-        assert.equal(kids, 101);
-        assert.equal(own, 0);
+        assert.equal(c(), 20);
         s.set(3);
-        assert.equal(thrown(() => c()), E);
-        assert.equal(kids, 102);
-        assert.equal(own, 0);
+        assert.equal(c(), 30);
+        assert.equal(kids, 150);
+        assert.equal(own, 1);
+        assert.equal(runs, 3);
     });
 
     // ---- re-armed and self-attaching cleanups ----
@@ -1237,10 +1279,12 @@ describe("FIX-CL-D: a cleanup that throws before the first run (body-first, D-b1
         assert.deepEqual(log, ["pre", "body1", "cl", "body2"]);
     });
 
-    it("[PARITY] Pi PARITY dispose of a never-run c with a throwing cleanup: the 1st dispose throws E, the 2nd completes (computeds 0)", () => {
+    // R-1 (1.6.1: computeds 1 after the 1st dispose, the 2nd one completed it).
+    it("[R162] Pi dispose of a never-run c with a throwing cleanup: the 1st dispose throws E and completes (computeds 0), the 2nd is a no-op", () => {
         const r = createRegistry(); const s = r.signal(1); const c = r.computed(() => s());
         r.runWithOwner(c, () => r.onCleanup(() => { throw E; }));
         assert.equal(thrown(() => r.dispose(c)), E);
+        assert.equal(r.stats().computeds, 0);
         assert.equal(thrown(() => r.dispose(c)), NOBODY);
         assert.equal(r.stats().computeds, 0);
     });
@@ -1502,12 +1546,10 @@ describe("AUD-E1 B3: the never-ran message and the far-floor marker at f === 0",
     // effect (deferred scheduler, task not yet called) owns a child effect whose cleanup throws 'A' and has its own pre-run
     // cleanup attached by runWithOwner, which disposes the effect and throws 'B'. Task call: the drain disposes the child
     // (A), then runs the own cleanup (B; the effect is disposed) -> AggregateError [A, B] in DISPOSAL order (the child
-    // first), message "cleanups threw before the body could run"; the body never runs (0). stats().effects 2 -> 1: the
-    // parent is gone; the 1 left is the child, a live orphan (LEDGER #56: a child whose cleanup throws is popped before its
-    // disposal and stays live). Order and counts PROBED on the live tree (fad445be) and on the frozen 17ac945 / c8f6cd1e build
-    // (identical there except the message text "... before the first run"). [RED]: red on the frozen build by the message
-    // alone, and red on a live tree that still has the old text.
-    it("[RED] B3 disposed branch: never-run effect, a pre-run cleanup disposes it after a child's cleanup threw: AggregateError 'cleanups threw before the body could run' [A, B], body runs 0, parent gone from stats()", () => {
+    // first), message "cleanups threw before the body could run"; the body never runs (0). stats().effects 2 -> 0: parent and
+    // child are gone (R-1; up to 1.6.1 the child stayed live, effects 1). Order PROBED on the live tree (fad445be) and on the
+    // frozen 17ac945 / c8f6cd1e build (there with the message text "... before the first run").
+    it("[R162] B3 disposed branch: never-run effect, a pre-run cleanup disposes it after a child's cleanup threw: AggregateError 'cleanups threw before the body could run' [A, B], body runs 0, parent and child gone from stats()", () => {
         const r = createRegistry();
         let task = null, bodies = 0;
         const A = new Error("A"), B = new Error("B");
@@ -1525,7 +1567,7 @@ describe("AUD-E1 B3: the never-ran message and the far-floor marker at f === 0",
         assert.equal(e.errors[0], A);
         assert.equal(e.errors[1], B);
         assert.equal(bodies, 0, "the body of a disposed never-run effect must not run");
-        assert.equal(r.stats().effects, 1);   // the child orphan (#56)
+        assert.equal(r.stats().effects, 0);
     });
 
     // Effect far-floor site. R6 shape (above): a re-queued effect (evalVersion 0 with links) whose re-run cleanup throws gets a
@@ -1723,11 +1765,12 @@ function cycle(i, keep) {
     let t1 = null, t2 = null;
     try { p.set(1); } catch (x) { t1 = x; }
     try { p.set(100); } catch (x) { t2 = x; }
-    // the dispose runs the (still armed) throwing cleanup: the 1st dispose throws err, a later one completes (A6)
+    // the dispose runs the (still armed) throwing cleanup: it throws err and completes (A6, R-1; up to 1.6.1 a 2nd dispose completed it)
     disposing = true;
-    for (let d = 0; d < 3; d++) { try { r.dispose(e); break; } catch (x) { /* retry */ } }
+    let t3 = null;
+    try { r.dispose(e); } catch (x) { t3 = x; }
     r.dispose(p);
-    return runs + ':' + (t1 === err) + ':' + (t2 === err);
+    return runs + ':' + (t1 === err) + ':' + (t2 === err) + ':' + (t3 === err);
 }
 const sizes = [], shapes = [], gauges = [];
 for (let i = 0; i < 100; i++) {
@@ -1748,7 +1791,7 @@ console.log(JSON.stringify({ sizes, shapes, gauges, afterCreate, afterWrite, con
 `;
 
 describe("AUD-E1 A5: retention across S1 create / set / set / dispose cycles", () => {
-    it("[RED] A5 100 cycles: tracker.size() 0 after each, activeNodes + activeLinks 0, every cycle re-ran the body (3 runs) and rethrew its error; a later effect on a recycled slot runs once; held control > 0", () => {
+    it("[R162] A5 100 cycles: one dispose ends each, tracker.size() 0 after each, activeNodes + activeLinks 0, every cycle re-ran the body (3 runs) and rethrew its error; a later effect on a recycled slot runs once; held control > 0", () => {
         const root = fileURLToPath(new URL("../", import.meta.url));
         const res = spawnSync(process.execPath, ["--expose-gc", "--max-old-space-size=256", "--input-type=module", "-e", RETENTION_S1], {
             cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
@@ -1759,8 +1802,8 @@ describe("AUD-E1 A5: retention across S1 create / set / set / dispose cycles", (
         assert.equal(o.sizes.length, 100);
         assert.ok(o.sizes.every((n) => n === 0), "tracker.size() per cycle: " + o.sizes.filter((n) => n !== 0).join());
         assert.ok(o.gauges.every((n) => n === 0), "activeNodes + activeLinks per cycle");
-        // creation run + set(1) re-run + set(100) re-run = 3 body runs; both writes rethrow the cleanup's error itself (frozen: 1 run)
-        assert.ok(o.shapes.every((x) => x === "3:true:true"), "cycle shapes: " + [...new Set(o.shapes)].join());
+        // creation run + set(1) re-run + set(100) re-run = 3 body runs; both writes and the dispose rethrow the cleanup's error itself (frozen: 1 run)
+        assert.ok(o.shapes.every((x) => x === "3:true:true:true"), "cycle shapes: " + [...new Set(o.shapes)].join());
         assert.equal(o.afterCreate, 1);
         assert.equal(o.afterWrite, 2);
         assert.equal(o.control, 1, "control: the held error stays tracked");

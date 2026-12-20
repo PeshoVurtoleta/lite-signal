@@ -39,13 +39,14 @@
  * onRegReset('top'), a probe signal (its op-1 id), its dispose, the hook off. Checks (S0 facts, b162 SUMMARY.txt):
  *   O5  gauges signals / computeds / effects (kind-count), activeNodes (node-count), activeLinks (link-count) all 0;
  *       vs s0 (probe excluded): totalAllocations +0, poolGrowths +0, totalDisposals + s0.activeNodes (node-count)
- *   O8  mirror-links: op-2 count = s0.activeNodes + 2t (X = 2 per thrower); the s0 edge list (model + fixture, engine
- *       ids) has s0.activeLinks edges; op-4 count = the edges whose target's LAST op 2 precedes its source's (rule I3,
- *       mirror.mjs: an edge whose source dies first is freed with that op 2, no op 4). In the S0 fixture that is
- *       s0.activeLinks - t (F-S0-1: a thrower's last op 2 is its round-2 retry, after its leaf); on a world graph a
- *       computed -> computed edge can die source-first at t=0 too (b163 S3a: the literal - t failed 40 / 40 worlds);
- *       op-2 kind ranks E < C < S non-decreasing per round (at most one rank drop, the retry round, and none at t=0;
- *       F-S0-2); every op-2 kind is E, C or S; the probe's op-1 id > the max op-2 id
+ *   O8  mirror-links: exactly one op 2 per live node at every t (1.6.2 ruling R-1: a throwing cleanup never stops a
+ *       disposal, so reset() has no retries): op-2 count = s0.activeNodes and no id twice (1.6.0 / 1.6.1: + 2t, each
+ *       thrower's retries announced it and its owner again); the s0 edge list (model + fixture, engine ids) has
+ *       s0.activeLinks edges; op-4 count = the edges whose target's op 2 precedes its source's (rule I3, mirror.mjs: an
+ *       edge whose source dies first is freed with that op 2, no op 4). In the private fixture every edge fires (its
+ *       leaf dies last; 1.6.1: - t); on a world graph a computed -> computed edge can die source-first (b163 S3a);
+ *       op-2 kind ranks E < C < S never drop (one round at every t; 1.6.1: one drop at t > 0, the retry round); every
+ *       op-2 kind is E, C or S; the probe's op-1 id > the max op-2 id
  *   OW  reset-cleanup: the cleanup log deepEquals ['Q','P'] (t 0 / 1) or ['R','Q','P'] (t 2); the escape: t=0 none,
  *       t=1 esc === T_Q (identity: a wrapper fails), t=2 an AggregateError, message exactly "reset: cleanups threw",
  *       errors [T_R, T_Q] by identity; a D-6 message (cleanups kept creating nodes / no progress) is detail d6
@@ -324,9 +325,9 @@ function edgesAt(x, W, h, fx) {
 
 /**
  * The op-4 count rule I3 predicts (bench/soak/mirror.mjs; F-S0-1 generalised): an edge fires op 4 iff its target is
- * disposed for the LAST time while its source is still live (target's last op 2 before the source's last op 2); an
- * edge whose source dies first is freed with that op 2, silently. A thrower child's last op 2 is its round-2 retry,
- * after its leaf's: the F-S0-1 - t. -1 when an edge end has no id or no op 2 (the count checks already fail then).
+ * disposed while its source is still live (the target's op 2 before the source's op 2); an edge whose source dies
+ * first is freed with that op 2, silently. -1 when an edge end has no id or no op 2 (the count checks already fail
+ * then). An id that comes twice fails its own check; its last op 2 counts here.
  */
 function op4Predicted(edges, ids) {
     const last = new Map();
@@ -395,7 +396,9 @@ function judgeReset(x, t, s0, s1, c, edges, log, threw, esc, TQ, TR) {
     if (dD !== s0.activeNodes) x.failF({ oracle: 'O5', sig: 'node-count', detail: pre + 'totalDisposals +' + dD + ' != s0.activeNodes ' + s0.activeNodes });
     x.did('O8');
     const n2 = c.ids.length;
-    if (n2 !== s0.activeNodes + 2 * t) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op-2 count ' + n2 + ' != s0.activeNodes ' + s0.activeNodes + ' + 2t' });
+    if (n2 !== s0.activeNodes) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op-2 count ' + n2 + ' != s0.activeNodes ' + s0.activeNodes });
+    const uniq = new Set(c.ids).size;
+    if (uniq !== n2) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op 2 announced ' + (n2 - uniq) + ' node(s) again (' + n2 + ' events, ' + uniq + ' ids)' });
     if (edges.length !== 2 * s0.activeLinks) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'edge list ' + (edges.length >> 1) + ' != s0.activeLinks ' + s0.activeLinks });
     const n4 = op4Predicted(edges, c.ids);
     if (c.n4 !== n4) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op-4 count ' + c.n4 + ' != rule I3 ' + n4 + ' (s0.activeLinks ' + s0.activeLinks + ')' });
@@ -407,7 +410,7 @@ function judgeReset(x, t, s0, s1, c, edges, log, threw, esc, TQ, TR) {
         prev = r;
         if (c.ids[k] > maxId) maxId = c.ids[k];
     }
-    if (drops > (t === 0 ? 0 : 1)) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op-2 kind ranks E < C < S drop ' + drops + ' times (allowed ' + (t === 0 ? 0 : 1) + ')' });
+    if (drops !== 0) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'op-2 kind ranks E < C < S drop ' + drops + ' times (allowed 0)' });
     if (!(c.probe > maxId)) x.failF({ oracle: 'O8', sig: 'mirror-links', detail: pre + 'probe op-1 id ' + c.probe + ' not > max op-2 id ' + maxId });
     x.did('OW');
     const want = t === 2 ? 'R,Q,P' : 'Q,P';

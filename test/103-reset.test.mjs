@@ -8,9 +8,17 @@
 // come verbatim from ADDENDUM 3; op-2 counts 301/451/12 and error orders are the planner's numbers (ASSERTION, adjudicate on mismatch).
 // b161 r3: rows K1-K7 = REVIEW-B1-r2 B-1..B-4 (fixtures r2-probes/kill.mjs, killw.mjs; values probed on head 482a1d98).
 // b161 r4: K8 = REVIEW-B1-r3 B-6 (test/103) / B-7 (test/104).
+// 1.6.2 (dispose redesign, rulings R-1 / R-5, design 7): a disposal always finishes, so reset() has no retry loop: one attempt and one
+// op 2 per node, every onCleanup of a node runs, and a throwing listener or cleanup never keeps a node live. maxFlushPasses still
+// bounds (why 1) rounds whose cleanups create new ROOT nodes -- MSG1, rows D-6, K5b, K6, K8, A9, A10 -- and (why 2) rounds that dispose
+// nothing -- MSG2, reachable only when a stack overflow cuts every remaining teardown short, rows A8b and K7b (planted at the entry).
 // MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as Sig from "../Signal.js";
 import { createRegistry } from "../Signal.js";
 import { createLeakTracker } from "@zakkster/lite-leak";
@@ -331,8 +339,9 @@ const K6MSG = MSG1(2, 1);
 function catchReset(r) { try { r.reset(); } catch (e) { return e; } return undefined; }
 function op2counter(r) { const c = { n: 0, ids: [] }; r.onGraphMutation((op, a) => { if (op === 2) { c.n++; c.ids.push(a); } }); return c; }
 
-describe("A2' D2 contract: a throwing cleanup skips the same node's later onCleanup", () => {
-    test("2 onCleanup, first throws -> log ['c1'], reset rethrows E1 === itself, activeNodes 0", () => {
+// R-5: a disposal runs all later onCleanup functions of a node (1.6.1 skipped them: ['c1']). An effect RE-RUN still skips them: test/110 A7.
+describe("A2' R-5: a throwing cleanup does not skip the same node's later onCleanup in a reset", () => {
+    test("2 onCleanup, first throws -> log ['c1','c2'], reset rethrows E1 === itself, activeNodes 0", () => {
         const r = createRegistry();
         const log = [], E1 = new Error("E1");
         r.effect(() => {
@@ -340,13 +349,14 @@ describe("A2' D2 contract: a throwing cleanup skips the same node's later onClea
             r.onCleanup(() => { log.push("c2"); });
         });
         assert.equal(catchReset(r), E1);
-        assert.deepEqual(log, ["c1"]);
+        assert.deepEqual(log, ["c1", "c2"]);
         assert.equal(r.stats().activeNodes, 0);
     });
 });
 
+// R-1 / design 7: no retries, so op 2 fires exactly once per node: N children + the root (1.6.1: 3N + 1 = 301 / 451).
 describe("A6 one root + N throwing owned children (default passes)", () => {
-    for (const [n, op2] of [[100, 301], [150, 451]]) {
+    for (const [n, op2] of [[100, 101], [150, 151]]) {
         test(n + " children: AggregateError 'reset: cleanups threw', " + n + " errors newest-first by identity, each cleanup once, activeNodes 0, op-2 " + op2, () => {
             const r = createRegistry();
             const log = [], errs = mkErrs(n);
@@ -361,6 +371,7 @@ describe("A6 one root + N throwing owned children (default passes)", () => {
             for (let k = 0; k < n; k++) assert.equal(caught.errors[k], errs[n - k]);
             assert.equal(r.stats().activeNodes, 0);
             assert.equal(c.n, op2);
+            assert.equal(new Set(c.ids).size, op2, "one op 2 per node");
         });
     }
 });
@@ -407,24 +418,28 @@ describe("A7' D-b159-D counting rule (B-1)", () => {
         assert.ok(!(e instanceof AggregateError));
         assert.equal(r.stats().activeNodes, 0);
     });
-    test("K2 maxFlushPasses 1: lost round + listener throw -> AggregateError 'reset: cleanups threw' [EK, EL], activeNodes 0", () => {
+    // R-1: the root's op 2 comes first (op 2 is pre-order) and its throw does not stop the walk; the child's cleanup throws next; one
+    // round does it all, so maxFlushPasses 1 is enough. 1.6.1: the root's first op 2 fired again after the child's throw ([EK, EL] when
+    // the 2nd one threw); a listener that throws on the first one kept both nodes live (MSG2).
+    test("K2 maxFlushPasses 1: listener throw + child cleanup throw -> AggregateError 'reset: cleanups threw' [EL, EK], root op 2 once, activeNodes 0", () => {
         const r = createRegistry({ maxFlushPasses: 1 });
         const EK = new Error("EK"), EL = new Error("EL");
         let n = 0;
         const R = r.effect(() => { r.effect(() => { r.onCleanup(() => { throw EK; }); }); });
         const rid = r.nodeId(R);
-        r.onGraphMutation((op, id) => { if (op === 2 && id === rid && ++n === 2) throw EL; });
+        r.onGraphMutation((op, id) => { if (op === 2 && id === rid) { n++; throw EL; } });
         const e = catchReset(r);
         assert.ok(e instanceof AggregateError);
         assert.equal(e.message, "reset: cleanups threw");
         assert.equal(e.errors.length, 2);
-        assert.equal(e.errors[0], EK);
-        assert.equal(e.errors[1], EL);
+        assert.equal(e.errors[0], EL);
+        assert.equal(e.errors[1], EK);
+        assert.equal(n, 1);
         assert.equal(r.stats().activeNodes, 0);
     });
 });
 
-describe("A7'' retry break test, one tooth per part (B-2)", () => {
+describe("A7'' each cleanup once, no retry of a throwing root (B-2; R-1, design 7)", () => {
     test("K3 default: two roots x 2 throwing children -> errors [b2,b1,a2,a1] by identity, activeNodes 0", () => {
         const r = createRegistry();
         const E = {};
@@ -445,7 +460,9 @@ describe("A7'' retry break test, one tooth per part (B-2)", () => {
         assert.deepEqual(e.errors.map((x) => x.message), ["b2", "b1", "a2", "a1"]);
         assert.equal(r.stats().activeNodes, 0);
     });
-    test("K4 default: disposal leg re-registering cleanup -> errors [a1,a2,a3,a4,b], k 4, activeNodes 0", () => {
+    // Own cleanups run once per disposal (design 2, bit 512): one re-registered on the dying node after they started is dropped, as for a
+    // non-throwing one before. 1.6.1 retried the root after each throw: errors [a1,a2,a3,a4,b], k 4.
+    test("K4 default: cleanup that disposes a signal, re-registers itself and throws -> errors [a1,b], k 1, activeNodes 0", () => {
         const r = createRegistry();
         const sigs = [r.signal(1), r.signal(2), r.signal(3)];
         let k = 0;
@@ -466,12 +483,14 @@ describe("A7'' retry break test, one tooth per part (B-2)", () => {
         const e = catchReset(r);
         assert.ok(e instanceof AggregateError);
         assert.equal(e.message, "reset: cleanups threw");
-        assert.deepEqual(e.errors.map((x) => x.message), ["a1", "a2", "a3", "a4", "b"]);
+        assert.deepEqual(e.errors.map((x) => x.message), ["a1", "b"]);
         [...errs, Eb].forEach((x, i) => assert.equal(e.errors[i], x));
-        assert.equal(k, 4);
+        assert.equal(k, 1);
         assert.equal(r.stats().activeNodes, 0);
     });
-    test("K5 maxFlushPasses 2: create leg never terminates -> MSG1(1, 2), errors [E1,E2], runs 2, activeNodes 1", () => {
+    // 1.6.1: the re-registered cleanup ran again in every round -> MSG1(1, 2), errors [E1,E2], runs 2, activeNodes 1. Now the root is gone
+    // after its one disposal; the signal it made (into the slot it just freed) goes in the same round's signal phase.
+    test("K5 maxFlushPasses 2: cleanup that makes a signal, re-registers itself and throws -> E1 itself, runs 1, activeNodes 0", () => {
         const r = createRegistry({ maxFlushPasses: 2 });
         let runs = 0;
         let sib = r.signal(0);
@@ -488,18 +507,64 @@ describe("A7'' retry break test, one tooth per part (B-2)", () => {
             r.onCleanup(c);
         });
         const e = catchReset(r);
+        assert.ok(!(e instanceof AggregateError));
+        assert.equal(e.message, "E1");
+        assert.equal(runs, 1);
+        assert.equal(r.stats().activeNodes, 0);
+    });
+    // What maxFlushPasses still bounds (design 7): rounds that create new ROOTS, here from cleanups that also throw. Round 1 runs the
+    // first root's cleanup, each later round two (the D-6 derivation above): M = 2 -> 1 + 2 = 3 runs, 4 roots made, 1 survivor.
+    test("K5b maxFlushPasses 2: every cleanup makes a new throwing root -> MSG1(1, 2), errors [E1,E2,E3], runs 3, activeNodes 1", () => {
+        const r = createRegistry({ maxFlushPasses: 2 });
+        let runs = 0, stop = false;
+        const mk = () => {
+            r.effect(() => {
+                r.onCleanup(() => {
+                    if (stop) return;
+                    const k = ++runs;
+                    if (k <= 1000) mk(); // cap keeps a mutant finite
+                    throw new Error("E" + k);
+                });
+            });
+        };
+        mk();
+        const e = catchReset(r);
+        stop = true;
         assert.ok(e instanceof AggregateError);
         assert.equal(e.message, MSG1(1, 2));
-        assert.deepEqual(e.errors.map((x) => x.message), ["E1", "E2"]);
-        assert.equal(runs, 2);
+        assert.deepEqual(e.errors.map((x) => x.message), ["E1", "E2", "E3"]);
+        assert.equal(runs, 3);
         assert.equal(r.stats().activeNodes, 1);
+        assert.equal(r.reset(), undefined);
+        assert.equal(r.stats().activeNodes, 0);
     });
 });
 
-describe("A8 (d) a listener that throws on every op 2 -> MSG[2]", () => {
-    test("maxFlushPasses 3, 4 signals: AggregateError MSG[2], 12 errors in fire order, op-2 12, nodes live, then clean reset", () => {
+// The MSG2 rows need teardowns that do not finish; only a stack overflow does that now (at the entry the node stays live,
+// further in it stays dying). The copy throws
+// V8's own RangeError at the first statement of enterDeath (teardown's first call) while globalThis[PLANT] is true.
+const PLANT = "__lite103_overflowAtEntry";
+async function plantedRegistry(opts) {
+    const src = readFileSync(new URL("../Signal.js", import.meta.url), "utf8");
+    const anchor = "    function enterDeath(node) {\n";
+    assert.equal(src.split(anchor).length, 2, "enterDeath anchor must occur exactly once");
+    const dir = mkdtempSync(join(tmpdir(), "lite103-"));
+    try {
+        writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+        writeFileSync(join(dir, "Signal.js"), src.replace(anchor, () => anchor +
+            "        if (globalThis." + PLANT + " === true) throw new RangeError(\"Maximum call stack size exceeded\");\n"));
+        copyFileSync(new URL("../Watch.js", import.meta.url), join(dir, "Watch.js"));
+        return (await import(pathToFileURL(join(dir, "Signal.js")).href)).createRegistry(opts);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const overflows = (n) => new Array(n).fill("RangeError: Maximum call stack size exceeded");
+
+describe("A8 (d) a listener that throws on every op 2 -> every node is disposed (R-1)", () => {
+    // R-1 (1.6.1: each op-2 throw aborted the disposal -> MSG2(4, 3), 12 errors, 4 nodes live with their values).
+    test("maxFlushPasses 3, 4 signals: AggregateError 'reset: cleanups threw', 4 errors in fire order, op-2 4, no node live, then clean reset", () => {
         const r = createRegistry({ maxFlushPasses: 3 });
         const sigs = [r.signal(10), r.signal(11), r.signal(12), r.signal(13)];
+        const idOf = sigs.map((s) => r.nodeId(s));
         const thrown = [], ids = [];
         const off = r.onGraphMutation((op, a) => {
             if (op !== 2) return;
@@ -510,14 +575,31 @@ describe("A8 (d) a listener that throws on every op 2 -> MSG[2]", () => {
         });
         const caught = catchReset(r);
         assert.ok(caught instanceof AggregateError);
-        assert.equal(caught.message, MSG2(4, 3));
-        assert.equal(caught.errors.length, 12);
-        for (let i = 0; i < 12; i++) assert.equal(caught.errors[i], thrown[i], "error " + i + " in fire order");
-        assert.equal(ids.length, 12);
-        assert.equal(r.stats().activeNodes, 4);
-        assert.deepEqual(sigs.map((s) => s()), [10, 11, 12, 13]);
+        assert.equal(caught.message, "reset: cleanups threw");
+        assert.equal(caught.errors.length, 4);
+        for (let i = 0; i < 4; i++) assert.equal(caught.errors[i], thrown[i], "error " + i + " in fire order");
+        assert.deepEqual(ids, idOf.reverse()); // highest slot first
+        assert.equal(r.stats().activeNodes, 0);
+        assert.deepEqual(sigs.map((s) => s()), [undefined, undefined, undefined, undefined]);
         off();
         assert.equal(r.reset(), undefined);
+        assert.equal(r.stats().activeNodes, 0);
+    });
+    test("A8b maxFlushPasses 3, 4 signals, every teardown overflows at its entry: MSG2(4, 3), 12 RangeErrors, no op 2, nodes live, then clean reset", async () => {
+        const r = await plantedRegistry({ maxFlushPasses: 3 });
+        const sigs = [r.signal(10), r.signal(11), r.signal(12), r.signal(13)];
+        const c = op2counter(r);
+        let caught;
+        globalThis[PLANT] = true;
+        try { caught = catchReset(r); } finally { delete globalThis[PLANT]; }
+        assert.ok(caught instanceof AggregateError);
+        assert.equal(caught.message, MSG2(4, 3));
+        assert.deepEqual(caught.errors.map(String), overflows(12));
+        assert.equal(c.n, 0);
+        assert.equal(r.stats().activeNodes, 4);
+        assert.deepEqual(sigs.map((s) => s()), [10, 11, 12, 13]);
+        assert.equal(r.reset(), undefined);
+        assert.equal(c.n, 4);
         assert.equal(r.stats().activeNodes, 0);
     });
 });
@@ -551,8 +633,10 @@ describe("A9 cleanups that keep creating nodes -> MSG[1] with the collected erro
     });
 });
 
-describe("A9' K7 MSG2 reports the last counted round (B-4)", () => {
-    test("K7 maxFlushPasses 2: AggregateError MSG2(2, 2), errors [L1,L2,L3], activeNodes 2", () => {
+describe("A9' K7 a create round, then a round without progress (B-4)", () => {
+    // R-1: round 1 disposes the effect (its cleanup makes e2) and X (L1); round 2 disposes e2 (L2). Only round 1 counts.
+    // 1.6.1: X and e2 survived their op-2 throws -> MSG2(2, 2), errors [L1,L2,L3], activeNodes 2.
+    test("K7 maxFlushPasses 2: listener throws for X and e2 -> AggregateError 'reset: cleanups threw' [L1,L2], activeNodes 0", () => {
         const r = createRegistry({ maxFlushPasses: 2 });
         const bad = new Set();
         let made = false;
@@ -567,9 +651,24 @@ describe("A9' K7 MSG2 reports the last counted round (B-4)", () => {
         r.onGraphMutation((op, id) => { if (op === 2 && bad.has(id)) throw new Error("L" + (++n)); });
         const e = catchReset(r);
         assert.ok(e instanceof AggregateError);
+        assert.equal(e.message, "reset: cleanups threw");
+        assert.deepEqual(e.errors.map((x) => x.message), ["L1", "L2"]);
+        assert.equal(r.stats().activeNodes, 0);
+    });
+    // The message names the LAST counted round: round 1 creates e2 (why 1) and X's teardown overflows; round 2 disposes nothing (why 2).
+    test("K7b maxFlushPasses 2, teardowns overflow at their entry from the cleanup on: MSG2(2, 2), 3 RangeErrors (X, e2, X), activeNodes 2", async () => {
+        const r = await plantedRegistry({ maxFlushPasses: 2 });
+        const X = r.signal(0);
+        r.effect(() => { r.onCleanup(() => { r.effect(() => {}); globalThis[PLANT] = true; }); });
+        let e;
+        try { e = catchReset(r); } finally { delete globalThis[PLANT]; }
+        assert.ok(e instanceof AggregateError);
         assert.equal(e.message, MSG2(2, 2));
-        assert.deepEqual(e.errors.map((x) => x.message), ["L1", "L2", "L3"]);
+        assert.deepEqual(e.errors.map(String), overflows(3));
         assert.equal(r.stats().activeNodes, 2);
+        assert.equal(X(), 0);
+        assert.equal(r.reset(), undefined);
+        assert.equal(r.stats().activeNodes, 0);
     });
 });
 

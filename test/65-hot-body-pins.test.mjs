@@ -20,6 +20,8 @@
 // the A5a B0 freeze. dropLifecycleHooks is a cold path (dispose-time only), so it is NOT pinned here.
 // b120 (LEDGER #48, maintainer D-b120-2): executeEffect + refreshComputed call the body as `(0, node.computeFn)()`
 // (this === undefined, loaded after fireRecompute; register-neutral, unlike a local); the other 12 pins unchanged.
+// 1.6.2 (dispose redesign, rulings R-1 .. R-8): disposeNode is now only the opener of a disposal; its former body lives in enterDeath +
+// teardown, so those two are pinned too (16 bodies, as b102 did for pullComputed's split).
 // Kernel: LITE_SIGNAL_KERNEL (absolute path to a Signal.js), default ../Signal.js. Source is read, never imported.
 import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,12 +67,17 @@ const SRC = readFileSync(KPATH, 'utf8');
 // node v26.8.2, .handoff/l7/evidence/h1.log; other 13 unchanged).
 // disposeNode re-pinned on 28c9a628 (F-LATE-2, LEDGER #143: the dep-walk step guard; bytecode 727 -> 788 B, node v26.8.2,
 // .handoff/f-late-2/evidence/out3/bytes.txt; other 13 unchanged).
+// 1.6.2 (dispose redesign) re-pinned on 4f6a61f2, HOT_BODY_PRINT run 2026-12-20: code moved in flushEffects (`tdFresh = tdOpen` in the finally),
+// allocateLink (the dead-target gate tests the kind bits, a dying target holds 256) and disposeNode (opener only); enterDeath + teardown are new;
+// executeEffect + createNode + freeLink moved by comment text only; the other 8 unchanged. Bytecode (test/118) flushEffects 440 -> 448.
 const PINS = {
-    flushEffects: { sha16: '79e3b82e5aa3daee', bytes: 2785 },
-    executeEffect: { sha16: '6f0c554671c467c1', bytes: 4580 },
-    createNode: { sha16: '445ea19c7f592a89', bytes: 3796 },
+    flushEffects: { sha16: '4980a9ee65911396', bytes: 2903 },
+    executeEffect: { sha16: '2549ebbcaa08cedd', bytes: 4579 },
+    createNode: { sha16: 'b866310cb7878205', bytes: 3908 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
-    disposeNode: { sha16: '58c35df70a665845', bytes: 7753 },
+    disposeNode: { sha16: 'b93fe316714defe2', bytes: 1188 },
+    enterDeath: { sha16: '0cb75b5406d305f3', bytes: 524 },
+    teardown: { sha16: 'd92c1c7e85ca9e8d', bytes: 9312 },
     effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
     pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
     refreshComputed: { sha16: '08c749551d1dc704', bytes: 5631 },
@@ -78,10 +85,10 @@ const PINS = {
     boxComputedGet: { sha16: '5940c249c8717ecf', bytes: 618 },
     readSignal: { sha16: 'bb06aefbf682ef8f', bytes: 605 },
     readComputed: { sha16: '9927c9561ff527fc', bytes: 1015 },
-    allocateLink: { sha16: 'e3e657b390cc8d35', bytes: 5017 },
-    freeLink: { sha16: '435bb8915b1e8b95', bytes: 1550 },
+    allocateLink: { sha16: '40bdae235d4d8ef2', bytes: 5140 },
+    freeLink: { sha16: '6858db2eab037e4b', bytes: 1555 },
 };
-const NAMES = ['flushEffects', 'executeEffect', 'createNode', 'nodeMiss', 'disposeNode', 'effectTail', 'pullComputed',
+const NAMES = ['flushEffects', 'executeEffect', 'createNode', 'nodeMiss', 'disposeNode', 'enterDeath', 'teardown', 'effectTail', 'pullComputed',
     'refreshComputed', 'boxGet', 'boxComputedGet', 'readSignal', 'readComputed', 'allocateLink', 'freeLink'];
 
 const ID_CHAR = /[A-Za-z0-9_$]/;
@@ -248,9 +255,9 @@ test('kernel under test', (t) => {
         }
         console.log('// HOT_BODY_PRINT (sha256/8 ' + sha.slice(0, 8) + ')\nconst PINS = {\n' + rows.join('\n') + '\n};');
     }
-    assert.equal(NAMES.length, 14,
-        'exactly 14 hot bodies (PLAN-0w C2 + b102 refreshComputed + b104 the four readers + b115 A5a allocateLink/freeLink)');
-    assert.deepEqual(Object.keys(PINS).sort(), NAMES.slice().sort(), 'pin table must cover exactly the 14 hot bodies');
+    assert.equal(NAMES.length, 16,
+        'exactly 16 hot bodies (PLAN-0w C2 + b102 refreshComputed + b104 the four readers + b115 A5a allocateLink/freeLink + 1.6.2 enterDeath/teardown)');
+    assert.deepEqual(Object.keys(PINS).sort(), NAMES.slice().sort(), 'pin table must cover exactly the 16 hot bodies');
 });
 
 describe('extractor self-test (synthetic sources)', () => {

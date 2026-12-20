@@ -1,7 +1,7 @@
 /**
  * F-LATE-1 (LiteSignal 1.6.1): a top-level dispose / owner re-run closes with ONE flush AFTER the node is fully disposed, so a
  * cleanup or listener write cannot run a late body of the disposing node, create a child that outlives it, or loop (LEDGER #132;
- * error policy #64 = batch()'s finally; #56 a throwing cleanup leaves its effect live; #80 the closing flush is shielded and its
+ * error policy #64 = batch()'s finally; R-1 (1.6.2, replaces #56): a throwing cleanup no longer keeps its node live; #80 the closing flush is shielded and its
  * observer / owner restore is gen-checked; #70 the new cold closures; #93 / #142 test/142 stays green).
  *
  * Oracle (independent of the coder): .handoff/f-late-1/PLAN.md ASSERTIONS A5-A15 + OA-2. Row bodies are the research kernels,
@@ -14,8 +14,10 @@
  * build (F/r15/out-C19, F/r15/c19/C19) or, for A10, to the spec (Q10 (a): the disposeDepth test comes first -> SNAPB / SNAPF read
  * "(dispose in progress)"; C19 itself said "(flush/batch/track in progress)").
  *
- * Titles: [A5] ... [A15] = the PLAN assertion. KNOWN = today's (base) behaviour pinned exactly, the fix deliberately leaves it
- * (TH THB D2-* D6 D7 D2-reset PL1: LEDGER #56 / #132 residuals). Rows that also pass on the base build cb17aa7c are regression
+ * 1.6.2 (dispose redesign, rulings R-1 and "dead at entry"): a node is out of service before the first callback of its disposal runs, and a
+ * disposal always finishes. "1.6.1: ..." comments give the old values. The A11 rows (TH THB D2-* D6 D7 PL1) pinned the late bodies that 1.6.1 left
+ * (a held thunk, a read of the dying computed); they now pin the rule and are red on 1.6.1 (636fa1c9); all but D2-reset also on the mutant LATEBODY.
+ * Titles: [A5] ... [A15] = the PLAN assertion. Rows that also pass on the base build cb17aa7c are regression
  * pins (the unit's must-fail run on cb17aa7c lists them); the others are red on base.
  * Mutants (A13 + NAMED MUTANTS) are cut from the LIVE ../Signal.js by count-checked replacement (exactly one match or the row fails)
  * into a mkdtemp dir and run through the same fixtures; the red set is asserted. Nothing reads .handoff at run time.
@@ -28,7 +30,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ENGINE_PATH = fileURLToPath(new URL("../Signal.js", import.meta.url));
 const FIXDIR = fileURLToPath(new URL("./fixtures/f-late-1/", import.meta.url));
@@ -41,6 +43,10 @@ const ENV = (() => { const e = { ...process.env }; delete e.ONLY; delete e.UNCAP
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // Expected lines (see the header for the source of every group).
 // ---------------------------------------------------------------------------------------------------------------------------------------
+// 1.6.2, R-1 (class B): the node is gone although its cleanup or listener threw, so no later run and one live node less (1.6.1: it stayed live and
+// ran again, LEDGER #56): BT BT1 Q4-E1 Q4-E2 THT QB THFT D3-* D5 D9 D10 D11-* OWN-BT. Which error surfaces did not change (#64).
+// 1.6.2, dead at entry (class E): no body of a dying node runs, its handle reads undefined: TH THB THF D2-* D6 D7 PL1 PL2 (1.6.1: one late body
+// with a child that outlived the node, or a read of the old value).
 const EXPECT = {
     "hang": [
         "dispose none body 0 onDisconnect 1 live 2",
@@ -52,8 +58,8 @@ const EXPECT = {
         "D1-flush OK dispose none body 0 disc 1 links 1 after +0",
         "D1-owner OK dispose none body 0 disc 1 links 0 after +0",
         "D1-reset OK dispose none body 0 disc 1 links 0 after +0",
-        "BT INFO got Y e2 1 live 3",
-        "BT1 INFO got X live 1",
+        "BT INFO got Y e2 1 live 2",
+        "BT1 INFO got X live 0",
         "BT2 INFO got Y e2 1 live 2",
         "TM INFO cleanup-after-write,E2,dispose-returned",
     ],
@@ -70,8 +76,8 @@ const EXPECT = {
         "Q1-R2 INFO run00,ccl,run11 live 4",
         "Q3-O1 INFO cl,cl-end,O1,returned live 2",
         "Q3-O2 INFO returned",
-        "Q4-E1 INFO err c body 1 kids 1 live 3 | after write body 2 live 3",
-        "Q4-E2 INFO err o live 3",
+        "Q4-E1 INFO err c body 0 kids 0 live 1 | after write body 0 live 1",
+        "Q4-E2 INFO err o live 2",
         "Q4-E3 INFO err o after-set live 2",
         "Q5-S1 OK body 0 sched 0 kids 0 live 1",
         "Q5-S2 OK thunks 0 body 0 kids 0 live 1",
@@ -89,14 +95,14 @@ const EXPECT = {
         "RE-K OK dispose none X created 1 X runs on 2 writes 2 live 4",
         "RE-KO OK dispose none X created 1 X runs on 2 writes 2 live 4",
         "RE-E INFO dispose none X created 1 X runs on 2 writes 2 live 2",
-        "TH WRONG pend 1 dispose none | body 1 kids 1 live 2 | after write pend 0 body 1 live 2   want pend 1 dispose none | body 0 kids 0 live 1 | after write pend 0 body 0 live 1",
-        "THT INFO dispose cl body 1 pend 0 | after write pend 1 body 2 live 2",
+        "TH OK pend 1 dispose none | body 0 kids 0 live 1 | after write pend 0 body 0 live 1",
+        "THT INFO dispose cl body 0 pend 0 | after write pend 0 body 0 live 1",
         "THN OK body 0 live 1",
         "THX INFO first 1 after w1 1 after w2 2 live 2",
         "THS INFO body 1 s 1 err none",
         "THSELF INFO THROW CycleError: Infinite effect loop detected.",
         "SNAPP INFO pending [lite-signal] snapshot: graph not settled (schedul | drained ok",
-        "QB INFO dispose cl body in batch 1 after write 2 live 2",
+        "QB INFO dispose cl body in batch 0 after write 0 live 1",
         "SELF INFO body 1 kids 1 live 4 | child after 2 live 7 snap ok",
         "SELFT INFO err none set cl body 1 live 2 | after write body 2 live 2",
         "NEST INFO Ecl,Fcl,Fcl-end,Ecl-end,G1,ret live 2",
@@ -104,27 +110,27 @@ const EXPECT = {
         "SNAPB INFO (dispose in progress)",
         "SNAPF INFO (dispose in progress)",
         "SNAPT INFO (flush/batch/track in progress) live 3",
-        "THF INFO dispose none body 1 | after write body 1 live 1",
-        "THFT INFO dispose cl body 1 pend 0 drained 1 | after write body 2 live 2",
-        "THB WRONG dispose none | body 1 kids 1 live 2   want dispose none | body 0 kids 0 live 1",
+        "THF INFO dispose none body 0 | after write body 0 live 1",
+        "THFT INFO dispose cl body 0 pend 0 drained 0 | after write body 0 live 1",
+        "THB OK dispose none | body 0 kids 0 live 1",
     ],
     "p3": [
         "D1-sync-nocl dispose none body 0 kids 0 kidsAfterWrite 0 live 2",
         "D1-sync-cl dispose none body 0 kids 0 live 2",
         "D1-plain-nocl dispose none body 0 kids 0 live 2",
-        "D2-thunk-depwalk-nocl pend 1 dispose none body 1 kids 1 live 3",
-        "D2-thunk-depwalk-cl pend 1 dispose none body 1 kids 1 live 3",
-        "D3-top dispose cl pend 1 sameThunk n/a calls 2 body 1 | after write body 2 live 2",
-        "D3-batch dispose cl pend 1 sameThunk n/a calls 2 body 1 | after write body 2 live 2",
-        "D5-neverran-throw dispose cl pend 1 sameThunk n/a calls 2 body 1 | after write body 2 live 2",
-        "D6-reset-thunk pend 1 reset [lite-signal] reset: no progress (1 still live after 100 cou body 1 kids 1 live 1",
-        "D7-nested-sched pend 1 dispose none body 1 kids 1 live 2",
-        "D9-batch-sync-throw dispose cl body 1 | after write body 2 live 2",
-        "D10-snap-after-throw marked 0 flags signal:32,effect:2",
-        "D2-reset live after dispose 3 orphan runs on write 1 reset [lite-signal] reset: no progress (1 still live after 100 cou live 1",
-        "D2-batch body 1 kids 1 live 3",
-        "D11-disc dispose disc live 3 effFlags 2 | w1 pend 1 body 1 | w2 pend 1 body 2",
-        "D11-op4 dispose op4 live 3 effFlags 2 | w1 pend 1 body 1 | w2 pend 1 body 2",
+        "D2-thunk-depwalk-nocl pend 1 dispose none body 0 kids 0 live 2",
+        "D2-thunk-depwalk-cl pend 1 dispose none body 0 kids 0 live 2",
+        "D3-top dispose cl pend 1 sameThunk n/a calls 1 body 0 | after write body 0 live 1",
+        "D3-batch dispose cl pend 0 sameThunk n/a calls 0 body 0 | after write body 0 live 1",
+        "D5-neverran-throw dispose cl pend 1 sameThunk n/a calls 1 body 0 | after write body 0 live 1",
+        "D6-reset-thunk pend 1 reset none body 0 kids 0 live 0",
+        "D7-nested-sched pend 1 dispose none body 0 kids 0 live 1",
+        "D9-batch-sync-throw dispose cl body 0 | after write body 0 live 1",
+        "D10-snap-after-throw marked 0 flags signal:32",
+        "D2-reset live after dispose 2 orphan runs on write 0 reset none live 0",
+        "D2-batch body 0 kids 0 live 2",
+        "D11-disc dispose disc live 2 effFlags  | w1 pend 0 body 0 | w2 pend 0 body 0",
+        "D11-op4 dispose op4 live 2 effFlags  | w1 pend 0 body 0 | w2 pend 0 body 0",
     ],
     "gap": [
         "G1-K1-D1 read none C bodies 1 (1 = new C first run) disc 1 live 5 links 3",
@@ -157,8 +163,8 @@ const EXPECT = {
         "SRC read none v 1 reread 1 k runs 1 x 1 live 4",
     ],
     "pull": [
-        "PL1 dispose none body 1 kids 1 got 1 live 2",
-        "PL2 dispose none body 0 got 1 live 1 links 0",
+        "PL1 dispose none body 0 kids 0 got undefined live 1",
+        "PL2 dispose none body 0 got undefined live 1 links 0",
     ],
     "hunt": [
         "SNAP snap THROW [lite-signal] snapshot: graph not settled (flush/batch/track | read none v 1 live 3",
@@ -232,7 +238,7 @@ const MUTLINES = {
 //  EPOCH-G / -O (review 1, mutants GUARDNOEPOCH / OWNNOEPOCH): a write-then-revert inside the closing bracket: C and F do not run.
 //  NOGEN-O (mutant NOGENOBS): the stale observer is not restored: snapshot ok, links 1, live 3.
 //  BT-W / BT2-W (mutant GUARDORDER): Y surfaces (#64), the bracket is closed: the bystander write runs its effect once, reset ok.
-//  OWN-BT (mutant OWNSWALLOW): Y wins over the cleanup's X (Q4 (a)), F ran once, the later write flushes; live 7 = probe value.
+//  OWN-BT (mutant OWNSWALLOW): Y wins over the cleanup's X (Q4 (a)), F ran once, the later write flushes; live 6 = x t q, two effects, k (R-1: the child is gone; 1.6.1: 7).
 //  OWN-T1 (mutant OWNFINALLYDROP): the cleanup's X surfaces from k(), the bracket is closed: the later write flushes, reset ok.
 //  LATE-G / -O (review 2, mutants GUARDLATEFIN / OWNLATEFIN): the closing flush runs with the bracket closed: C recomputes once.
 //  Only EPOCH-G / -O are red on base cb17aa7c (C runs 2 F runs 2): the other seven are regression pins that kill their mutant.
@@ -248,7 +254,7 @@ EXPECT["rows-new"] = [
     "NOGEN-O snap ok links 1 live 3",
     "BT-W got Y e2 1 q runs after write 1 reset ok",
     "BT2-W got Y e2 1 q runs after write 1 reset ok",
-    "OWN-BT got Y F 1 q runs after write 1 live 7",
+    "OWN-BT got Y F 1 q runs after write 1 live 6",
     "OWN-T1 got X q runs after write 1 reset ok",
     "LATE-G C runs 1 F runs 0 s 0",
     "LATE-O C runs 1 F runs 0 s 0",
@@ -256,11 +262,11 @@ EXPECT["rows-new"] = [
 // hang.mjs prints a bare line (no id token): the id of its single row is "dispose".
 const FIXTURES = Object.keys(EXPECT);
 
-const KNOWN = new Set(["rows/TH", "rows/THB", "p3/D2-thunk-depwalk-nocl", "p3/D2-thunk-depwalk-cl", "p3/D6-reset-thunk", "p3/D7-nested-sched", "p3/D2-reset", "pull/PL1"]);
+const DEAD = new Set(["rows/TH", "rows/THB", "p3/D2-thunk-depwalk-nocl", "p3/D2-thunk-depwalk-cl", "p3/D6-reset-thunk", "p3/D7-nested-sched", "p3/D2-reset", "pull/PL1"]);
 const A6 = new Set(["hunt/SCHEDOBS", "hunt/SCHEDOBST", "hunt/RESET", "hunt2/DISPOBS", "hunt3/RESETT", "hunt3/DESTROY", "hunt3/DESTROYT", "hunt3/RESETW", "hunt3/BATCHRESET"]);
 function tagOf(fx, id) {
     const k = fx + "/" + id;
-    if (KNOWN.has(k)) return "A11 KNOWN";
+    if (DEAD.has(k)) return "A11 dead at entry";
     if (A6.has(k)) return "A6";
     if (fx === "hang" || fx === "gap2" || k === "gap/G1-K1-D1" || k === "gap/G2-DS-D1") return "A9";
     if (fx === "rows-c1") return "A5";
@@ -312,8 +318,9 @@ for (const name of FIXTURES) {
 // Mutants: cut from the live Signal.js (code anchors, one match each), run through every fixture, compare the lines to the clean
 // expectation. exact: the red set equals `red` (recorded research mutants); otherwise `red` must be a subset (NAMED MUTANTS).
 // pins: mutant lines pinned to the recorded research mutant output.
-// F-LATE-2 re-pin (1.6.1, LEDGER #143, 28c9a628): disposeOwned's bracket flag is bit 0 of `left` (was `top`): NOCLR NOOWNBR OWN* re-anchored,
-// the same defects, the same red lists.
+// 1.6.2: disposeOwned's bracket moved to cascadeOwned (flag `top`): NOCLR NOOWNBR OWN* are cut there. Every red set is exact and measured on 4f6a61f2.
+// A missing bracket alone no longer runs a late body (the node is dead at entry): NOGUARDBR / NOOWNBR lost the D1 / G1 / G2 / hang rows and show
+// the order of the effects instead; LATEBODY takes the entry guard out, and LATEBODY + NOGUARDBR is the old endless dispose again.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 const TMPDIRS = [];
 after(() => { for (const d of TMPDIRS) rmSync(d, { recursive: true, force: true }); });
@@ -345,52 +352,78 @@ const redSet = (sigPath) => {
     return red;
 };
 const lit = (str) => new RegExp(str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g");
+// enterDeath leaves the node alive (old flags, old gen); the walk's own tests read FLAG_DYING as a bit, so only the "dead at entry" rule is gone.
+const DYING_BIT = [
+    [lit("        node.flags = 256 /* FLAG_DYING */;\n        node.gen = (node.gen + 1) | 0;"), () => "        node.flags = f | 256;"],
+    [lit("if (node.flags === 0 || (node.flags === 256 /* FLAG_DYING */ && !resume)) return;"), () => "if (node.flags === 0 || ((node.flags & 256) !== 0 && !resume)) return;"],
+    [lit("if (node.flags !== 256 /* FLAG_DYING */) errs = teardown(node, null);"), () => "if ((node.flags & 256) === 0) errs = teardown(node, null);"],
+    [lit("if (n.flags !== 256 /* FLAG_DYING */) {   // else: resumed by finishDying"), () => "if ((n.flags & 256) === 0) {"],
+    [lit("if (n.flags !== 256 /* FLAG_DYING */) return errs;   // a callback ran destroy(): the node is free"), () => "if ((n.flags & 256) === 0) return errs;"],
+    [lit("if (n.flags !== 256 /* FLAG_DYING */) return errs;   // a callback ran destroy(): nothing left to finish"), () => "if ((n.flags & 256) === 0) return errs;"],
+];
+const NOBRACKET = [/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (true) {" + g];
+const CLOSE = lit("            if (top) { cascadeBatch = 0; batchDepth = 0; flushShielded(); }");
+const FINALLYDROP = "        }\n        if (top) {\n            cascadeBatch = 0; batchDepth = 0; flushShielded();";
+const CASCADE = lit("            errs = cascadeLoop(node, g);");
 const MUTANTS = {
     // H6 flushShielded: the observer / owner null-out before the closing flush
     NONULL: { exact: true, red: ["hunt/SCHEDOBS", "hunt/SCHEDOBST", "hunt2/DISPOBS"], edits: [[/currentObserver = null;\s+currentOwner = null;\s+(try \{ flushEffects\(\); \} finally \{)/g, (m, g) => g]] },
     // H4 notSettled: batchDepth > cascadeBatch
     NOCASC: { exact: true, red: ["hunt/RESET", "hunt3/RESETT", "hunt3/DESTROY", "hunt3/DESTROYT", "hunt3/RESETW", "probe/DBR", "probe/DBD", "probe/DBRT"], edits: [[/if \(batchDepth > cascadeBatch\) return 2;/g, () => "if (batchDepth > 0) return 2;"]] },
-    // H1 disposeOwned: the cascadeBatch reset in the finally
-    NOCLR: { exact: true, red: ["hunt3/BATCHRESET"], edits: [[/finally \{ if \(\(left & 1\) !== 0\) \{ cascadeBatch = 0; batchDepth = 0; flushShielded\(\); \} \}/g, () => "finally { if ((left & 1) !== 0) { batchDepth = 0; flushShielded(); } }"]] },
+    // H1 cascadeOwned: the cascadeBatch reset in the finally
+    NOCLR: { exact: true, red: ["hunt3/BATCHRESET"], edits: [[CLOSE, () => "            if (top) { batchDepth = 0; flushShielded(); }"]] },
     // H3 destroy(): cascadeBatch = 0 beside batchDepth = 0
     NODCLR: { exact: true, red: ["probe/DBR", "probe/DBD", "probe/DBRT"], edits: [[/(batchDepth = 0;\s+)cascadeBatch = 0;/g, (m, g) => g.replace(/\s+$/, "")]] },
     // H2 disposeGuarded: the old (no bracket) path at top level
-    NOGUARDBR: { exact: false, red: ["hang/dispose", "rows-c1/D1-top", "rows-c1/D1-api"], edits: [[/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (true) {" + g]] },
+    NOGUARDBR: { exact: true, red: ["rows-c1/TM", "rows/Q3-O1", "rows/Q3-O2", "rows/Q4-E3", "rows/Q6-OW", "rows/Q6-OW3", "rows/NEST", "gap3/G9-firstrun-throw-tail", "rows-new/SNAPCF", "rows-new/EPOCH-G"], edits: [NOBRACKET] },
+    // enterDeath: no second life -- the held thunk (TH*, D2*, D6, D7) and the read (PL1, PL2) reach the dying node, as on 1.6.1
+    LATEBODY: { exact: true, red: ["rows/TH", "rows/THT", "rows/THF", "rows/THFT", "rows/THB", "p3/D2-thunk-depwalk-nocl", "p3/D2-thunk-depwalk-cl", "p3/D6-reset-thunk", "p3/D7-nested-sched", "p3/D2-batch", "pull/PL1", "pull/PL2"], edits: DYING_BIT },
+    // only the gen bump at entry is gone: the handle still reads the old value (FLAG_DYING alone stops a write or a thunk)
+    NOGENENTRY: { exact: true, red: ["pull/PL1", "pull/PL2"], edits: [[lit("        node.flags = 256 /* FLAG_DYING */;\n        node.gen = (node.gen + 1) | 0;"), () => "        node.flags = 256 /* FLAG_DYING */;"]] },
+    // both guards gone: the dispose's own writes run the dying node, over and over (D1, hang: capped at 50 by the kernel). Limit 500000 -> 5000: short run.
+    "LATEBODY-NOGUARDBR": { exact: true, red: [
+        "hang/dispose", "rows-c1/D1-top", "rows-c1/D1-api", "rows-c1/D1-owner", "rows-c1/TM", "rows/L1", "rows/L4", "rows/L7", "rows/L8", "rows/Q3-O1",
+        "rows/Q3-O2", "rows/Q4-E1", "rows/Q4-E3", "rows/Q5-S1", "rows/Q5-S2", "rows/Q5-K2", "rows/Q5-RO", "rows/Q6-H1", "rows/Q6-OW", "rows/Q6-OW3",
+        "rows/TH", "rows/THT", "rows/NEST", "rows/THF", "rows/THFT", "rows/THB", "p3/D1-sync-nocl", "p3/D1-sync-cl", "p3/D1-plain-nocl",
+        "p3/D2-thunk-depwalk-nocl", "p3/D2-thunk-depwalk-cl", "p3/D6-reset-thunk", "p3/D7-nested-sched", "p3/D2-batch", "gap3/G9-firstrun-throw-tail",
+        "lc/DR1", "lc/DR2", "pull/PL1", "pull/PL2", "rows-new/SNAPCF", "rows-new/EPOCH-G"
+    ], edits: [...DYING_BIT, NOBRACKET, [lit("tdBudget = 500000 + nodePool.length; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"), () => "tdBudget = 5000 + nodePool.length; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"]] },
     // H2: drop `|| isFlushing` (a dispose from a flush would open a batch: write-then-revert reverts s, C never recomputes)
     GUARDNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-G"], edits: [[/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (batchDepth !== 0) {" + g]] },
-    // H1: drop `&& !isFlushing` from disposeOwned's bracket test
-    OWNNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-O"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{ left\+\+;/g, () => "if (batchDepth === 0) { left++;"]] },
-    // H1: the bracket test is false (disposeOwned never brackets)
-    NOOWNBR: { exact: false, red: ["hunt/THROWT", "gap2/G1-K1-D1", "gap2/G2-DS-D1"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{ left\+\+;/g, () => "if (false) { left++;"]] },
+    // H1: drop `&& !isFlushing` from cascadeOwned's bracket test
+    OWNNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-O"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{(\s+top = true;)/g, (m, g) => "if (batchDepth === 0) {" + g]] },
+    // H1: the bracket test is false (cascadeOwned never brackets)
+    NOOWNBR: { exact: true, red: ["risk/CE", "hunt/CK2", "hunt/THROWT", "hunt/NEVERRAN", "hunt/NEVERRAN-OK", "rows-new/EPOCH-O"], edits: [[/if \(batchDepth === 0 && !isFlushing\) \{(\s+top = true;)/g, (m, g) => "if (false) {" + g]] },
     // H1: flushShielded before batchDepth = 0
-    OWNORDER: { exact: false, red: ["hunt/THROWT"], edits: [[/cascadeBatch = 0; batchDepth = 0; flushShielded\(\); \} \}/g, () => "cascadeBatch = 0; flushShielded(); batchDepth = 0; } }"]] },
+    OWNORDER: { exact: true, red: ["hunt/THROWT", "rows-new/OWN-BT", "rows-new/LATE-O"], edits: [[CLOSE, () => "            if (top) { cascadeBatch = 0; flushShielded(); batchDepth = 0; }"]] },
     // H5 snapshot(): the pre-Q10 order (flush / batch / track test first)
-    SNAPORDER: { exact: false, red: ["rows/SNAPB", "rows/SNAPF"], edits: [[/if \(disposeDepth > 0\) throw new Error\(("\[lite-signal\] snapshot: graph not settled \(dispose in progress\)")\);/g, (m, g) => "if (disposeDepth > 0 && !(isFlushing || batchDepth > 0 || currentObserver !== null)) throw new Error(" + g + ");"]] },
+    SNAPORDER: { exact: true, red: ["rows/SNAPB", "rows/SNAPF"], edits: [[/if \(disposeDepth > 0\) throw new Error\(("\[lite-signal\] snapshot: graph not settled \(dispose in progress\)")\);/g, (m, g) => "if (disposeDepth > 0 && !(isFlushing || batchDepth > 0 || currentObserver !== null)) throw new Error(" + g + ");"]] },
     // H6 (copied S10 restore lines): no observer restore / no owner restore after the closing flush
-    NOOBSRESTORE: { exact: false, red: ["rows-new/RESTORE"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+)currentObserver = \(po !== null && po\.gen === pg\) \? po : null;/g, (m, g) => g + "currentObserver = null;"]] },
-    NOOWNRESTORE: { exact: false, red: ["rows-new/RESTOREOWN"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+currentObserver = \(po !== null && po\.gen === pg\) \? po : null;\s+)currentOwner = \(pw !== null && pw\.gen === pwg\) \? pw : null;/g, (m, g) => g + "currentOwner = null;"]] },
+    NOOBSRESTORE: { exact: true, red: ["rows-new/RESTORE", "rows-new/RESTORET"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+)currentObserver = \(po !== null && po\.gen === pg\) \? po : null;/g, (m, g) => g + "currentObserver = null;"]] },
+    NOOWNRESTORE: { exact: true, red: ["rows-new/RESTOREOWN"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+currentObserver = \(po !== null && po\.gen === pg\) \? po : null;\s+)currentOwner = \(pw !== null && pw\.gen === pwg\) \? pw : null;/g, (m, g) => g + "currentOwner = null;"]] },
     // BASELINE: no edits (the cut helper itself must not move any row)
     BASELINE: { exact: true, red: [], edits: [] },
     // H2 disposeGuarded: the bracket opens WITHOUT a fresh batch epoch (the cleanup's write-then-revert then reverts s: C recomputes)
     GUARDNOEPOCH: { exact: true, red: ["rows-new/EPOCH-G"], edits: [[lit("        batchEpoch = (batchEpoch + 1) | 0;\n        if (batchEpoch === 0) batchEpoch = 1;\n        batchDepth = 1;\n        disposeDepth++;"), () => "        batchDepth = 1;\n        disposeDepth++;"]] },
-    // H1 disposeOwned: the same, no fresh epoch at the owner bracket
-    OWNNOEPOCH: { exact: true, red: ["rows-new/EPOCH-O"], edits: [[lit("left++; batchEpoch = (batchEpoch + 1) | 0; if (batchEpoch === 0) batchEpoch = 1; batchDepth = 1;"), () => "left++; batchDepth = 1;"]] },
+    // H1 cascadeOwned: the same, no fresh epoch at the owner bracket
+    OWNNOEPOCH: { exact: true, red: ["rows-new/EPOCH-O"], edits: [[lit("            top = true;\n            batchEpoch = (batchEpoch + 1) | 0;\n            if (batchEpoch === 0) batchEpoch = 1;\n"), () => "            top = true;\n"]] },
     // H6 flushShielded: the saved observer is restored without the gen check (anchored on flushShielded's try: the restore text recurs)
     NOGENOBS: { exact: true, red: ["rows-new/NOGEN-O"], edits: [[/(try \{ flushEffects\(\); \} finally \{\s+)currentObserver = \(po !== null && po\.gen === pg\) \? po : null;/g, (m, g) => g + "currentObserver = po;"]] },
     // H2 disposeGuarded: the closing flush runs before batchDepth = 0 (a bystander write / reset sees an open bracket)
     GUARDORDER: { exact: true, red: ["rows-new/BT-W", "rows-new/BT2-W", "rows-new/LATE-G"], edits: [[lit("finally { disposeDepth--; batchDepth = 0; flushShielded(); }"), () => "finally { disposeDepth--; flushShielded(); batchDepth = 0; }"]] },
-    // H1 disposeOwned: a throw out of the closing flush is swallowed (the dispose must surface it, #64)
-    OWNSWALLOW: { exact: false, red: ["rows-new/OWN-BT"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; try { flushShielded(); } catch (e) {} } }"]] },
-    // H1 disposeOwned: the bracket close is no longer in a finally (a throwing child cleanup leaves the bracket open)
-    OWNFINALLYDROP: { exact: true, red: ["rows-new/OWN-BT", "rows-new/OWN-T1"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally {} if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); }"]] },
+    // H1 cascadeOwned: a throw out of the closing flush is swallowed (the dispose must surface it, #64)
+    OWNSWALLOW: { exact: true, red: ["risk/CE", "hunt/THROWT", "hunt/NEVERRAN", "rows-new/OWN-BT"], edits: [[CLOSE, () => "            if (top) { cascadeBatch = 0; batchDepth = 0; try { flushShielded(); } catch (e) {} }"]] },
+    // H1 cascadeOwned: a child's error leaves the cascade at once and the bracket close is not in a finally: the bracket stays open. Since 1.6.2 the
+    // errors are collected, so on these rows each half alone changes nothing; the finally alone is shown by the overflow row after this table.
+    OWNFINALLYDROP: { exact: true, red: ["rows-new/OWN-BT", "rows-new/OWN-T1"], edits: [[CASCADE, () => "            errs = cascadeLoop(node, g); if (errs !== null) throw teardownError(errs);"], [CLOSE, () => FINALLYDROP]] },
     // H2 disposeGuarded: the closing flush runs before batchDepth = 0, which stays in a finally (closed late, not left open)
     GUARDLATEFIN: { exact: true, red: ["rows-new/LATE-G"], edits: [[lit("finally { disposeDepth--; batchDepth = 0; flushShielded(); }"), () => "finally { disposeDepth--; try { flushShielded(); } finally { batchDepth = 0; } }"]] },
-    // H1 disposeOwned: the same late close at the owner bracket
-    OWNLATEFIN: { exact: true, red: ["rows-new/LATE-O"], edits: [[lit("        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; batchDepth = 0; flushShielded(); } }"), () => "        } finally { if ((left & 1) !== 0) { cascadeBatch = 0; try { flushShielded(); } finally { batchDepth = 0; } } }"]] },
+    // H1 cascadeOwned: the same late close at the owner bracket
+    OWNLATEFIN: { exact: true, red: ["rows-new/LATE-O"], edits: [[CLOSE, () => "            if (top) { cascadeBatch = 0; try { flushShielded(); } finally { batchDepth = 0; } }"]] },
 };
 // recorded research mutant lines (F/r15/c19/C19-<M>/*.txt, C18 for NODCLR): the mutant's own line for each red row
 const PINS = MUTLINES;
-PINS.NOGUARDBR = { "hang/dispose": "dispose disc>50 body 50 onDisconnect 51 live 3" };   // A9 (r8/hang-out.txt, base)
+PINS["LATEBODY-NOGUARDBR"] = { "hang/dispose": "dispose disc>50 body 50 onDisconnect 51 live 2" };   // A9 (r8/hang-out.txt, base: live 3, the node stayed; R-1: 2)
 for (const [m, spec] of Object.entries(MUTANTS)) {
     describe("[A13] mutant " + m, () => {
         it(m + ": red " + (spec.exact ? "exactly" : "at least") + " " + spec.red.join(", "), () => {
@@ -402,6 +435,27 @@ for (const [m, spec] of Object.entries(MUTANTS)) {
         });
     });
 }
+
+// The finally of cascadeOwned's bracket: only a stack overflow at cascadeLoop's entry can still skip a close that is not in a finally. One RangeError is
+// planted there: the read reports it, the bracket is closed (a later write runs its effect: 2 runs); without the finally it stays open (1 run).
+describe("[A13] OWNFINALLYDROP on a planted overflow at cascadeLoop's entry", () => {
+    const PLANT = [lit("    function cascadeLoop(node, g) {"), (m) => m + " if (globalThis.__flate1Overflow === true) { globalThis.__flate1Overflow = false; throw new RangeError(\"Maximum call stack size exceeded\"); }"];
+    const run = async (name, edits) => {
+        const r = (await import(pathToFileURL(cutMutant(name, edits)).href)).createRegistry(), t = r.signal(0), q = r.signal(0); let qr = 0;
+        r.effect(() => { q(); qr++; });
+        const k = r.computed(() => { t(); r.effect(() => {}); return 1; });
+        k(); t.set(1);
+        globalThis.__flate1Overflow = true;
+        const out = []; const step = (f) => { try { f(); out.push("ok"); } catch (e) { out.push(e.message); } };
+        step(k); out.push(globalThis.__flate1Overflow); globalThis.__flate1Overflow = false;
+        q.set(1); out.push(qr); step(() => r.reset());
+        return out;
+    };
+    it("the live finally closes the bracket; the mutant leaves it open", async () => {
+        assert.deepEqual(await run("OVERFLOW", [PLANT]), ["Maximum call stack size exceeded", false, 2, "ok"]);
+        assert.deepEqual(await run("OVERFLOW-OWNFINALLYDROP", [PLANT, [CLOSE, () => FINALLYDROP]]), ["Maximum call stack size exceeded", false, 1, "ok"]);
+    });
+});
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // A14 GC / A15 retention (children)
@@ -448,8 +502,8 @@ describe("[A15] retention: disposed top-level effects are released and no late b
         assert.ok(o.thrownAt < 64, "thrownAt " + o.thrownAt);
         assert.match(o.thrownMsg, /capacity|maxNodes|exceeded/i);
     });
-    it("must-fail NOGUARDBR (old dispose path): late bodies 1000 (the dispose's own write re-runs the node)", () => {
-        const p = cutMutant("NOGUARDBR", MUTANTS.NOGUARDBR.edits);
+    it("must-fail LATEBODY-NOGUARDBR (neither the entry guard nor the bracket): late bodies 1000 (the dispose's own write re-runs the node)", () => {
+        const p = cutMutant("LATEBODY-NOGUARDBR", MUTANTS["LATEBODY-NOGUARDBR"].edits);
         const o = ret(p, { leakOne: false });
         assert.equal(o.lateBodies, 1000);
     });

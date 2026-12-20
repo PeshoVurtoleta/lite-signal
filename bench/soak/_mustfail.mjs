@@ -433,13 +433,18 @@ const LC_COV_ENV = Object.freeze({ SOAK_LANES: 'LIFECYCLE', SOAK_MUSTFAIL: 'cov-
 // fifo b4bdca14, outin 83de3ca4, this af45a80d; on e26168ce (AUD-E2b B2) 6c7772a8 / 0e2585b7 / 8be109e7 / 3d916358 / 6fce3e4d; on ca39e1f4 (AUD-E1 B2b) 5c1a999a / ec3a23c2 / e1c575de / 80cfef67 / 7a4a2072; on c8f6cd1e (b176 B2b) 09261436 / 1251206d / 37d57c5c / 6e8af001 / 5e34e129; on d235e505 (b165 G2) 3edf8998 / ea4190c6 / 2b3dd433 / e265c6f7 / 19fbc430; on ea0b64d1 (b137 B4) 7581ec39 / bb41a594 / 84054fab / 1f9942cf /
 // 21a4e3ac; on ec6d7156 they were 158a58b3 / ce6677c3 / 195121be / 7ef2a2db /
 // b8135782, .handoff/b127-evidence/b5/). Each anchor occurs exactly once (patchAll).
-// :1450 disposeOwned's pop-from-the-front loop (8-space indent).
-// b230 U3-PIN: moved on 29731ff9 (F-b224-1 ALL3x added the `node.gen === g &&` stop to the cascade loop); same hunk, same mutant.
-const A_OW_CASCADE = '        while (node.gen === g && (child = node.firstOwned) !== null) {   // F-b224-1: stop once a child\'s cleanup disposed this node\n';
+// 1.6.2 (dispose redesign, 4f6a61f2): disposeOwned's loop served a re-run and a disposal; that job is now split, so cascade has
+// one mutant per half: cascadeLoop's pop loop (a re-run) and teardown's step down to a child (a disposal; its re-check after
+// the dep walk goes too, or the walk would never end). runOwnCleanup's multi-cleanup loop was split the same way: fifo and
+// this mutate it and runDyingCleanup's. Each half alone gives the row's specs (.handoff/redesign-tests/work/W2/owner.mjs).
+const A_OW_CASCADE = '        while (node.gen === g && (child = node.firstOwned) !== null) {\n';
+const A_OW_DESCEND = '                const c = n.firstOwned;\n                if (c !== null) {\n';
+const A_OW_ADOPTED = '                if (n.firstOwned !== null) continue;   // adopted during the dep walk\n';
 // :2577 onCleanup's first registration (12-space indent).
 const A_OW_CLEANUP = '            if (existing === undefined) currentOwner.cleanupFn = fn;\n';
-// :1478 runOwnCleanup's multi-cleanup FIFO loop (12-space indent; the fifo and this rows share it).
+// runOwnCleanup's multi-cleanup FIFO loop, a re-run (12-space indent; the fifo and this rows share it), and runDyingCleanup's, a disposal.
 const A_OW_LOOP = '            else for (let i = 0; i < cleanup.length; i++) { const fn = cleanup[i]; fn(); }\n';
+const A_OW_DYING = '            else for (let i = 0; i < cleanup.length; i++) {\n                const fn = cleanup[i];\n                try { fn(); } catch (e) {\n';
 // :1440-:1441 runCleanup's two-test dispatcher: kill the owned children, then the node's own cleanups (8-space indent).
 const A_OW_OUTIN = '        if (node.firstOwned !== null) disposeOwned(node);\n        if (node.cleanupFn !== undefined) runOwnCleanup(node);\n';
 // The tree OWNER lane, every scenario on (A1: LANE_KERNELS.OWNER = ['tree']).
@@ -457,8 +462,9 @@ const OW_COV_ENV = Object.freeze({ SOAK_LANES: 'OWNER', SOAK_MUSTFAIL: 'cov-off:
 const A_RC_SETGEN = '        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n';
 // :2019 sharedSignalPeek's stale-handle guard (O10: moves only a stale SIGNAL handle's peek).
 const A_RC_READGEN = '        if (this[NODE_GEN] !== node.gen) return undefined;   // stale handle: slot recycled (ABA guard, matches read())\n';
-// :2425 the registry dispose(api) gen guard inside `function dispose(api)` :2419 (O9; :2745 is not it).
-const A_RC_DISPGEN = '        if (api[NODE_GEN] !== node.gen) return;\n';
+// the registry dispose(api) gen guard inside `function dispose(api)` (O9). 1.6.2: one exception was added, a dying node whose
+// teardown an overflow cut short; a stale handle of a recycled (live) slot still returns here.
+const A_RC_DISPGEN = '        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;\n';
 // :1998 sharedUpdate's stale-handle gen guard (b136 LEDGER #51; O9 via lanes/recycle.mjs rsupd: fn must not be called).
 // T-RC-updgen swaps it for the HEAD aa154b6 line (b137 B0 FACTS 3a), so that row's kernel IS `git show HEAD:Signal.js`.
 const A_RC_UPDGEN = '    function sharedUpdate(fn) { const node = this[NODE_PTR]; if (this[NODE_GEN] !== node.gen) return undefined; return this.set(fn(node.value)); }\n';
@@ -508,11 +514,15 @@ const A_RESET_ROUNDS = '        try { errs = batch(resetRounds); } catch (e) { f
 const A_RESET_ONE = '            if (errs.length === 1) throw errs[0];\n';
 // reset()'s AggregateError of >= 2 cleanup errors (T-RESET-noagg: the first error alone).
 const A_RESET_AGG = '            throw new AggregateError(errs, "reset: cleanups threw");\n';
-// resetRounds' read of a root's cleanup (T-RESET-nocleanup, D-b164-4 candidate A: the cleanup is cleared before
-// disposeNode runs it, so the root's own cleanup never fires).
-const A_RESET_FC = '                        const fc = n.cleanupFn;\n';
-// disposeNode's op-2 emit (T-RESET-silent-op2, D-b164-4 candidate A: silent while a dispose / reset is in progress).
-const A_OP2 = '        if (mutationHook !== null) mutationHook(2, node.id, node.flags | 0);\n';
+// resetWalk's teardown of a root (T-RESET-nocleanup, D-b164-4 candidate A: the cleanup is cleared before teardown
+// runs it, so the root's own cleanup never fires; 1.6.1: resetRounds' `const fc = n.cleanupFn;`).
+const A_RESET_FC = '                        try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry: the node is still live\n';
+// teardown's op-2 emit, children included (T-RESET-silent-op2, D-b164-4 candidate A: silent while a dispose / reset is
+// in progress; 1.6.1: disposeNode's).
+const A_OP2 = '                    if (mutationHook !== null && (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {\n';
+// teardown's mark "op 2 announced", set before the call (T-RESET-twice-op2 drops it: every return of the walk to a node
+// announces it again).
+const A_OP2_ONCE = '                    n.revertEpoch = f | 1024;\n';
 // notSettled()'s first and in-body reasons (T-RESET-reason, Q1 (a): the body check moves above isFlushing).
 const A_NS_FLUSH = '        if (isFlushing) return 1;\n';
 const A_NS_OBS = '        if (currentObserver !== null) return 3;\n';
@@ -524,7 +534,9 @@ const A_CAP_NODE = 'policy === "throw" && nodePool.length >= currentNodesCapacit
 const A_CAP_LINK = 'policy === "throw" && linkPool.length >= currentLinkCapacity';
 // The 16x link ceiling under 'grow' (T-cap-ceiling: * 16 -> * 17).
 const A_CAP_CEIL = 'const maxLinkLimit = currentLinkCapacity * 16;';
-// T-cap-residue patches A_FREE_LINK (above; the same three lines occur exactly once in the tree Signal.js).
+// T-cap-residue: teardown's return of a dying node's dep link to the pool. 1.6.1's disposeNode called freeLink for it, and the
+// mutant was A_FREE_LINK; since 1.6.2 only a sever calls freeLink, and this lane does not see that one (measured: MISS).
+const A_CAP_RESIDUE = '                    d.nextFree = freeLinkHead;\n                    freeLinkHead = d;\n                    activeLinks = (activeLinks - 1) | 0;\n';
 // The tree CAPACITY lane (b140 B2b, PLAN-R5 CAPACITY TASK 5), every scenario on.
 const CAP_ENV = Object.freeze({ SOAK_LANES: 'CAPACITY' });
 // T-cov-CAPACITY: no ceil op is generated (lanes/capacity.mjs covOff link-ceiling-grow -> rule no-ceiling).
@@ -1020,12 +1032,14 @@ export const CONTROLS = deepFreeze([
     // stderr BREACH line (judgeMain presence, not the first head). b126 B2b census, 50 worlds per mutant
     // (.handoff/b126-evidence/b2b/mut-tree-<id>.txt), ALL-fails counts quoted per row; the measured heads of THESE rows
     // (MUSTFAIL_HEADS=1, 3 runs): .handoff/b127-evidence/b5/heads-{1,2,3}.txt.
-    // cascade: disposeOwned never pops a child (`false &&`), so owned nodes outlive their owner: O5 node-count /
+    // cascade: neither a re-run nor a disposal pops a child (`false &&`), so owned nodes outlive their owner: O5 node-count /
     // link-count / kind-count 50 / 50 each (atRest's checkCounts shares fails[] with a mid-op fail, A5 (a)); O2 glitch
     // and O1e effect-stale 38 / 50, O4 effect-dead 4 / 50 are not specs.
     M('T-owner-cascade', 'tree', OW_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O5 lane=OWNER sig=node-count known=none', 'oracle=O5 lane=OWNER sig=link-count known=none', 'oracle=O5 lane=OWNER sig=kind-count known=none'],
-    }, { patches: [[A_OW_CASCADE, '        while (false && node.gen === g && (child = node.firstOwned) !== null) {\n']] }),
+    }, { patches: [[A_OW_CASCADE, '        while (false && node.gen === g && (child = node.firstOwned) !== null) {\n'],
+        [A_OW_DESCEND, '                const c = n.firstOwned;\n                if (false && c !== null) {\n'],
+        [A_OW_ADOPTED, '                /* MUT cascade: no second look at the children */\n']] }),
     // cleanup: onCleanup drops the first registration, so no cleanup ever fires and the lane's sentinel write is lost:
     // O4 effect-dead 50 / 50 (O1e 0 / 50).
     M('T-owner-cleanup', 'tree', OW_ENV, ['--smoke'], {
@@ -1034,7 +1048,8 @@ export const CONTROLS = deepFreeze([
     // fifo: an owner's cleanups run last-first: OW cleanup-order (non-FIFO within an owner) 50 / 50.
     M('T-owner-fifo', 'tree', OW_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=OW lane=OWNER sig=cleanup-order known=none'],
-    }, { patches: [[A_OW_LOOP, '            else for (let i = cleanup.length - 1; i >= 0; i--) { const fn = cleanup[i]; fn(); }\n']] }),
+    }, { patches: [[A_OW_LOOP, '            else for (let i = cleanup.length - 1; i >= 0; i--) { const fn = cleanup[i]; fn(); }\n'],
+        [A_OW_DYING, '            else for (let i = cleanup.length - 1; i >= 0; i--) {\n                const fn = cleanup[i];\n                try { fn(); } catch (e) {\n']] }),
     // outin: runCleanup fires the node's own cleanups before it kills the children: OW cleanup-order (its ancestor
     // fired first) 50 / 50.
     M('T-owner-outin', 'tree', OW_ENV, ['--smoke'], {
@@ -1044,7 +1059,8 @@ export const CONTROLS = deepFreeze([
     // never explains on the tree): OW callback-this 50 / 50.
     M('T-owner-this', 'tree', OW_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=OW lane=OWNER sig=callback-this known=none'],
-    }, { patches: [[A_OW_LOOP, '            else for (let i = 0; i < cleanup.length; i++) cleanup[i]();\n']] }),
+    }, { patches: [[A_OW_LOOP, '            else for (let i = 0; i < cleanup.length; i++) cleanup[i]();\n'],
+        [A_OW_DYING, '            else for (let i = 0; i < cleanup.length; i++) {\n                const fn = cleanup[i];\n                try { cleanup[i](); } catch (e) {\n']] }),
     // P-RC-TREE (b130 B5, PLAN-R4 TASK 7): the RECYCLE pass control on the tree, P-OWNER-TREE's shape: the full lane,
     // exit 0, zero BREACH lines, END verdict=SMOKE. Also the revert of every T-RC-* row (the same env and argv,
     // patches []). MEASURED: .handoff/b130-evidence/b5/heads-{1,2,3}.txt.
@@ -1183,11 +1199,16 @@ export const CONTROLS = deepFreeze([
     // nocleanup: a root's own cleanup is cleared before it runs -- OW "cleanup log [Q] != [Q,P]".
     M('T-RESET-nocleanup', 'tree', REG_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=OW lane=REGISTRY sig=reset-cleanup known=none'],
-    }, { patches: [[A_RESET_FC, '                        const fc = n.cleanupFn; n.cleanupFn = undefined;   // MUTANT T-RESET-nocleanup-A\n']] }),
-    // silent-op2: disposeNode emits no op 2 under a dispose / reset -- O8 "op-2 count 0 != s0.activeNodes 13 + 2t".
+    }, { patches: [[A_RESET_FC, '                        n.cleanupFn = undefined;   // MUTANT T-RESET-nocleanup-A\n' + A_RESET_FC]] }),
+    // silent-op2: teardown emits no op 2 under a dispose / reset -- O8 "op-2 count 0 != s0.activeNodes 13".
     M('T-RESET-silent-op2', 'tree', REG_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O8 lane=REGISTRY sig=mirror-links known=none'],
-    }, { patches: [[A_OP2, '        if (mutationHook !== null && disposeDepth === 0) mutationHook(2, node.id, node.flags | 0);   // MUTANT T-RESET-silent-op2-A\n']] }),
+    }, { patches: [[A_OP2, A_OP2.replace('mutationHook !== null', 'mutationHook !== null && disposeDepth === 0').replace('\n', '   // MUTANT T-RESET-silent-op2-A\n')]] }),
+    // twice-op2 (1.6.2, ruling R-1): a node with a child or a cleanup is announced again at every return of the walk -- O8
+    // "op-2 count". The 1.6.0 rule (s0.activeNodes + 2t) allowed extra events at t > 0.
+    M('T-RESET-twice-op2', 'tree', REG_ENV, ['--smoke'], {
+        exit: 1, kind: 'match', lines: [], specs: ['oracle=O8 lane=REGISTRY sig=mirror-links known=none'],
+    }, { patches: [[A_OP2_ONCE, '                    n.revertEpoch = f;   // MUTANT T-RESET-twice-op2\n']] }),
     // wrap: one cleanup error is rethrown wrapped, not by identity -- O6 escape-Error + OW "want T_Q (identity)".
     M('T-RESET-wrap', 'tree', REG_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: [
@@ -1238,7 +1259,7 @@ export const CONTROLS = deepFreeze([
     // some worlds also print O6 escape-CapacityError -- not a spec).
     M('T-cap-residue', 'tree', CAP_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O5 lane=CAPACITY sig=link-count known=none'],
-    }, { patches: [[A_FREE_LINK, '        // MUTANT T-cap-residue: link not freed (not pooled, activeLinks not decremented)\n']] }),
+    }, { patches: [[A_CAP_RESIDUE, '                    // MUTANT T-cap-residue: link not freed (not pooled, activeLinks not decremented)\n']] }),
     // ---- BOX (R7 group C task 5; CURRENT C-7, C-13, C-40) ----
     // P-BOX-TREE: the BOX pass control on the tree, explained by DIV-F22 only (C-40, L-P-INTERIM-ERROR's shape): the one
     // open BOX --smoke BREACH is `oracle=O6 lane=BOX sig=expected-escape-missing known=DIV-F22` (b151, 8/8 seeds). It
