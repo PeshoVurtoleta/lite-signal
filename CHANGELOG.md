@@ -10,6 +10,11 @@ Disposal is redesigned for 1.6.2 (`Signal.js` 4f6a61f2): a node is dead from the
 finishes and throws its errors at the end, and a disposal that never settles stops at a limit. The full entry, README,
 `llms.txt` and the `Signal.d.ts` comments follow in a separate docs change; until then their text describes 1.6.1.
 
+Nine smaller fixes land with it (`Signal.js` 9e0e6d9b), about user callbacks that dispose a node the engine is still using, a
+computed stuck after a stack overflow, and missing argument checks: `onCleanup(x)` now throws a TypeError at the call when `x`
+is not a function. In a disposal, the errors of several `onDisconnect` listeners on one source are now single entries of its
+error list, no longer a nested AggregateError. Details follow in the docs change.
+
 ## [1.6.1] -- 2026-12-19
 
 A patch release: engine fixes, no new API. `Watch.js` and the signatures in `Signal.d.ts` are unchanged; of the published

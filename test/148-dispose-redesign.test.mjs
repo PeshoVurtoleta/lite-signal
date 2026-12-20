@@ -1540,8 +1540,8 @@ describe("stack overflow: in a user callback, and planted at one call of the wal
         const q = tr(() => r.dispose(r.signal(0)));
         return [h, live(r), q];
     });
-    // firstRunErrors builds this list, not the disposal: it carries no `cause` (as on 1.6.1)
-    row("of-pre-run", ["THROW AGG[Maximum call stack size exceeded,body]", 1], () => {
+    // firstRunErrors builds this list, not the disposal: it carries the overflow as `cause` too (NB-1; up to 4f6a61f2 without)
+    row("of-pre-run", ["THROW AGG[Maximum call stack size exceeded,body]+cause", 1], () => {
         const r = KP.createRegistry();
         let f, n = 0;
         const e = r.effect(

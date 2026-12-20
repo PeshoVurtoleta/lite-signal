@@ -31,12 +31,15 @@ const LITERAL_FLAGS = [['FLAG_DYING', 256]];
 // 1.6.2 re-cut on 4f6a61f2 (dispose redesign): FLAG_DYING x13 + three combined spellings x1 are new; FLAG_COMPUTED 9 -> 8 and FLAG_EFFECT 17 -> 15
 // (reset()'s three kind passes became one line, the kind reads of disposeNode went); total 111 -> 124. Independent python count + digest:
 // .handoff/redesign-tests/work/W1/census.py (111 / 56ba649c1ddfae0f on 636fa1c9, 124 / a54dcfc058886af0 on 4f6a61f2).
-const CENSUS_TOTAL = 124;
-const CENSUS = { FLAG_COMPUTED: 8, FLAG_EFFECT: 15, FLAG_QUEUED: 15, FLAG_COMPUTING: 32, FLAG_HAS_ERROR: 15,
-    FLAG_SIGNAL: 3, FLAG_STALE_READ: 15, FLAG_QUEUED_STALE: 1, FLAG_ERR_OR_STALE: 1, FLAG_BOX: 1,
-    FLAG_SIGNAL_BOX: 1, FLAG_COMPUTED_BOX: 1, FLAG_DYING: 13, 'FLAG_COMPUTED | FLAG_EFFECT': 1,
-    'FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING': 1, 'FLAG_COMPUTING | FLAG_DYING': 1 };
-const PIN = 'a54dcfc058886af0';
+// 1.6.2 small fixes re-cut on 9e0e6d9b: refreshComputed's running test became FLAG_COMPUTED | FLAG_COMPUTING against FLAG_COMPUTED (new spelling,
+// FLAG_COMPUTING -1) and throwNotRunnable tests FLAG_COMPUTED (+2 in all): total 124 -> 126, digest a54dcfc058886af0 -> 8fa7827a9975fc61 (same python count).
+const CENSUS_TOTAL = 126;
+const CENSUS = { FLAG_COMPUTED: 10, FLAG_EFFECT: 15, FLAG_QUEUED: 15, FLAG_COMPUTING: 31, FLAG_HAS_ERROR: 15,
+    FLAG_SIGNAL: 3, FLAG_STALE_READ: 15, FLAG_QUEUED_STALE: 1, FLAG_ERR_OR_STALE: 1, FLAG_BOX: 1, FLAG_SIGNAL_BOX: 1,
+    FLAG_COMPUTED_BOX: 1, FLAG_DYING: 13, 'FLAG_COMPUTED | FLAG_EFFECT': 1,
+    'FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING': 1, 'FLAG_COMPUTING | FLAG_DYING': 1,
+    'FLAG_COMPUTED | FLAG_COMPUTING': 1 };
+const PIN = '8fa7827a9975fc61';
 const TABLE_DECLARED = new Map(TABLE);
 
 const ANN_SHAPE = /^\/\*\s*FLAG_\w*(?:\s*\|\s*FLAG_\w*)*\s*\*\/$/;   // anything that looks like a FLAG annotation
@@ -350,7 +353,7 @@ const FLAGS_LINE = /(?<![\w$])flags(?![\w$])/;
 const TARGET_TABLE_VALUES = TABLE.map(([, v]) => v);
 
 // 1
-test('139 A2-live: checkFlags(kernel) is [] ; declared values, census, 122 inside / 2 outside', () => {
+test('139 A2-live: checkFlags(kernel) is [] ; declared values, census, 124 inside / 2 outside', () => {
     check(checkFlags(TEXT), [], 'checkFlags');   // first: a red base prints the full list
     const M = model(TEXT);
     assert.equal(M.L.code.length, TEXT.length, 'code.length === text.length');
@@ -364,7 +367,7 @@ test('139 A2-live: checkFlags(kernel) is [] ; declared values, census, 122 insid
     assert.equal(M.anns.length, M.sites.length, 'every annotation is valid');
     const ins = M.sites.filter((a) => insideB(M.b, a));
     const outs = M.sites.filter((a) => !insideB(M.b, a));
-    assert.equal(ins.length, 122, 'inside the createRegistry bounds');
+    assert.equal(ins.length, 124, 'inside the createRegistry bounds');
     assert.deepEqual(outs.map((a) => a.name), ['FLAG_HAS_ERROR', 'FLAG_HAS_ERROR'], 'outside the bounds');
 });
 
@@ -380,8 +383,8 @@ test('139 MF-b: first single-flag annotation inside the bounds -> bare name', ()
     const M = model(TEXT);
     const a = pick('MF-b', M.sites, (s) => insideB(M.b, s) && !s.name.includes(' | '));   // 1.6.2: the first one is now a combined spelling (MF-h)
     const t = mutate(TEXT, [makeBare(a)], 'MF-b');
-    check(checkFlags(t), ['R6-ii L' + a.line + ': bare FLAG_COMPUTING', 'R6-iv total 123 != 124',
-        'R6-iv FLAG_COMPUTING 31 != 32'], 'MF-b');
+    check(checkFlags(t), ['R6-ii L' + a.line + ': bare FLAG_COMPUTING', 'R6-iv total 125 != 126',
+        'R6-iv FLAG_COMPUTING 30 != 31'], 'MF-b');
 });
 
 // 4
@@ -391,7 +394,7 @@ test('139 MF-c: each of the 2 annotations outside the bounds -> bare name', () =
     if (outs.length < 2) throw new Error('stale selector MF-c');
     for (const a of outs.slice(0, 2)) {
         const t = mutate(TEXT, [makeBare(a)], 'MF-c');
-        check(checkFlags(t), ['R6-ii L' + a.line + ': bare FLAG_HAS_ERROR', 'R6-iv total 123 != 124',
+        check(checkFlags(t), ['R6-ii L' + a.line + ': bare FLAG_HAS_ERROR', 'R6-iv total 125 != 126',
             'R6-iv FLAG_HAS_ERROR 14 != 15'], 'MF-c L' + a.line);
     }
 });
@@ -401,8 +404,8 @@ test('139 MF-d: first single-flag annotation on a .flags line, comment dropped -
     const M = model(TEXT);
     const a = pick('MF-d', M.sites, (s) => /\.flags/.test(lineTextOf(M.L.code, s.off)) && !s.name.includes(' | '));
     const t = mutate(TEXT, [dropComment(a)], 'MF-d');
-    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 8 on a flags expression', 'R6-iv total 123 != 124',
-        'R6-iv FLAG_COMPUTING 31 != 32'], 'MF-d');
+    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 8 on a flags expression', 'R6-iv total 125 != 126',
+        'R6-iv FLAG_COMPUTING 30 != 31'], 'MF-d');
 });
 
 // 6
@@ -413,7 +416,7 @@ test('139 MF-e1: first annotation on an fl line, comment dropped -> R6-iii', () 
         return FL_LINE.test(lt) && !FLAGS_LINE.test(lt);
     });
     const t = mutate(TEXT, [dropComment(a)], 'MF-e1');
-    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 16 on a flags expression', 'R6-iv total 123 != 124',
+    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 16 on a flags expression', 'R6-iv total 125 != 126',
         'R6-iv FLAG_HAS_ERROR 14 != 15'], 'MF-e1');
 });
 
@@ -432,8 +435,8 @@ test('139 MF-e2: first `flags & (` site, the 1 /* FLAG_COMPUTED */ comment dropp
     }
     const a = pick('MF-e2', M.sites, (s) => s.off > open && s.off < close && s.name === 'FLAG_COMPUTED' && s.lit === '1');
     const t = mutate(TEXT, [dropComment(a)], 'MF-e2');
-    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 1 on a flags expression', 'R6-iv total 123 != 124',
-        'R6-iv FLAG_COMPUTED 7 != 8'], 'MF-e2');
+    check(checkFlags(t), ['R6-iii L' + a.line + ': unannotated 1 on a flags expression', 'R6-iv total 125 != 126',
+        'R6-iv FLAG_COMPUTED 9 != 10'], 'MF-e2');
 });
 
 // 8
@@ -445,8 +448,8 @@ test('139 MF-f: first COMPUTING and first STALE_READ swapped (name and value) ->
     const t = mutate(TEXT, [rep(a, b), rep(b, a)], 'MF-f');
     // 45801592e606e151 = python sha256 (first 16 hex) of the 99 names with those two entries swapped (G-ROWS row 8); F-GL-1 B23 re-cut:
     // c88de032e88dfbcd = the same python swap over the 111 names of cb17aa7c (.handoff/f-gl-1/b23/census.py); 1.6.2 re-cut: 4d0f4697ebef768d =
-    // the same swap over the 124 names of 4f6a61f2 (.handoff/redesign-tests/work/W1/census.py)
-    check(checkFlags(t), ['R6-vi order digest 4d0f4697ebef768d != a54dcfc058886af0'], 'MF-f');
+    // the same swap over the 124 names of 4f6a61f2 (.handoff/redesign-tests/work/W1/census.py); cffb1167b042f092 over the 126 of 9e0e6d9b
+    check(checkFlags(t), ['R6-vi order digest cffb1167b042f092 != 8fa7827a9975fc61'], 'MF-f');
 });
 
 // 9
@@ -475,18 +478,18 @@ test('139 MF-h: FLAG_DYING and the combined annotations: value, unknown name, ba
     const num = (a, to) => mutate(TEXT, [{ at: a.litStart, len: a.lit.length, expect: a.lit, to }], 'MF-h');
     const txt = (a, to) => mutate(TEXT, [{ at: a.off, len: a.text.length, expect: a.text, to }], 'MF-h');
     check(checkFlags(num(d, '512')), ['R6-i L' + d.line + ': 512 /* FLAG_DYING */ != 256'], 'MF-h value');
-    check(checkFlags(mutate(TEXT, [makeBare(d)], 'MF-h')), ['R6-ii L' + d.line + ': bare FLAG_DYING', 'R6-iv total 123 != 124',
+    check(checkFlags(mutate(TEXT, [makeBare(d)], 'MF-h')), ['R6-ii L' + d.line + ': bare FLAG_DYING', 'R6-iv total 125 != 126',
         'R6-iv FLAG_DYING 12 != 13'], 'MF-h bare');
-    for (const [name, lit] of [['FLAG_COMPUTED | FLAG_EFFECT', 3], ['FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING', 259], ['FLAG_COMPUTING | FLAG_DYING', 264]]) {
+    for (const [name, lit] of [['FLAG_COMPUTED | FLAG_EFFECT', 3], ['FLAG_COMPUTED | FLAG_COMPUTING', 9], ['FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING', 259], ['FLAG_COMPUTING | FLAG_DYING', 264]]) {
         const a = pick('MF-h', M.sites, (s) => s.name === name);
         assert.equal(a.value, lit, name);
         check(checkFlags(num(a, String(lit + 1))), ['R6-i L' + a.line + ': ' + (lit + 1) + ' /* ' + name + ' */ != ' + lit], 'MF-h ' + name);
         check(checkFlags(mutate(TEXT, [makeBare(a)], 'MF-h')), [...name.split(' | ').map((k) => 'R6-ii L' + a.line + ': bare ' + k),
-            'R6-iv total 123 != 124', 'R6-iv ' + name + ' 0 != 1'], 'MF-h bare ' + name);
+            'R6-iv total 125 != 126', 'R6-iv ' + name + ' 0 != 1'], 'MF-h bare ' + name);
         check(checkFlags(mutate(TEXT, [dropComment(a)], 'MF-h')), ['R6-iii L' + a.line + ': unannotated ' + lit + ' on a flags expression',
-            'R6-iv total 123 != 124', 'R6-iv ' + name + ' 0 != 1'], 'MF-h dropped ' + name);
+            'R6-iv total 125 != 126', 'R6-iv ' + name + ' 0 != 1'], 'MF-h dropped ' + name);
         for (const bad of ['/* ' + name + ' | FLAG_NOPE */', '/* ' + name.replace(' | ', '|') + ' */']) {
-            check(checkFlags(txt(a, bad)), ['R6-i L' + a.line + ': malformed annotation', 'R6-iv total 123 != 124', 'R6-iv ' + name + ' 0 != 1'], 'MF-h ' + bad);
+            check(checkFlags(txt(a, bad)), ['R6-i L' + a.line + ': malformed annotation', 'R6-iv total 125 != 126', 'R6-iv ' + name + ' 0 != 1'], 'MF-h ' + bad);
         }
     }
     const decl = 'const FLAG_BOX = 1 << 7;';
@@ -656,7 +659,7 @@ test('139 MF-m: the first receiver-blind site is seen by the census only', () =>
     const a = pick('MF-m', M.sites, (s) => rule3(mutate(TEXT, [dropComment(s)], 'MF-m')).length === 0);
     const n = CENSUS[a.name];
     const t = mutate(TEXT, [dropComment(a)], 'MF-m');
-    check(checkFlags(t), ['R6-iv total 123 != 124', 'R6-iv ' + a.name + ' ' + (n - 1) + ' != ' + n], 'MF-m at L' + a.line + ' ' + a.name);
+    check(checkFlags(t), ['R6-iv total 125 != 126', 'R6-iv ' + a.name + ' ' + (n - 1) + ' != ' + n], 'MF-m at L' + a.line + ' ' + a.name);
     const blind = M.sites.filter((s) => rule3(mutate(TEXT, [dropComment(s)], 'MF-m')).length === 0);
     // F-LATE-2 (1.6.1, LEDGER #143): 17 -> 16. disposeNode's COMPUTING test now reads `node.flags` (was the local `f`), so rule 3 sees its receiver.
     // 1.6.2: 16 -> 18. disposeNode's four (COMPUTING and the three kind reads of its local `f`) went; enterDeath has two (COMPUTING on `f`, and the
@@ -666,7 +669,7 @@ test('139 MF-m: the first receiver-blind site is seen by the census only', () =>
 
 // 16
 // observed on the first run (G/gb1/b1-target.tap); only the R6-ii count (99) is independently derived (python count)
-const HIST_FIXTURE = { 'R6-ii': 99, 'R6-iv': 17 };   // 1.6.2: 13 -> 17 = the total + one message per census name (12 -> 16)
+const HIST_FIXTURE = { 'R6-ii': 99, 'R6-iv': 18 };   // 1.6.2: 13 -> 17 = the total + one message per census name (12 -> 16); 18 with the spelling of the small fixes
 test('139 CTL: the frozen old kernel (29731ff9) is red on R6-ii x 99', () => {
     const list = checkFlags(FIXTURE);
     const hist = {};
@@ -676,6 +679,6 @@ test('139 CTL: the frozen old kernel (29731ff9) is red on R6-ii x 99', () => {
     }
     const msg = 'CTL: ' + list.length + ' messages\n' + JSON.stringify(hist) + '\n' + list.join('\n');
     assert.equal(hist['R6-ii'], 99, msg);   // 99 = the python count G/G0.txt (independent of this checker)
-    assert.ok(list.includes('R6-iv total 0 != 124'), msg);   // the pinned total moved 99 -> 111 (F-GL-1 B23) -> 124 (1.6.2); the fixture's 0 did not
+    assert.ok(list.includes('R6-iv total 0 != 126'), msg);   // the pinned total moved 99 -> 111 (F-GL-1 B23) -> 124 -> 126 (1.6.2); the fixture's 0 did not
     assert.deepEqual(hist, HIST_FIXTURE, msg);   // pinned from the first run (only the R6-ii count is independent)
 });

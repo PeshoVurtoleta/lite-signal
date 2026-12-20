@@ -402,7 +402,7 @@ const A_HOOK_OP4 = '        if (mutationHook !== null) mutationHook(4, source.id
 // once; patchAll throws otherwise).
 // :814 fireConnect's per-registration onConnect read (12-space indent; `r.phase = 1` is set on the line above).
 const A_LC_CONN = '            const f = r.onConnect;\n';
-// :843 fireDisconnect's per-registration onDisconnect read (12-space indent; `r.phase = 0` above).
+// collectDisconnect's (fireDisconnect's until 1.6.1) per-registration onDisconnect read (12-space indent; `r.phase = 0` above).
 const A_LC_DISC = '            const f = r.onDisconnect;\n';
 // :2742 the observeObservers off() first guard (12-space indent). The #40 gen stamp behind it (:2746) is redundant
 // (dispose clears every registration, b114 F-a) and has no tooth: teeth.mjs UNREACHABLE 'lc-off-gen-stamp' (D-b117-1).
@@ -441,7 +441,7 @@ const A_OW_CASCADE = '        while (node.gen === g && (child = node.firstOwned)
 const A_OW_DESCEND = '                const c = n.firstOwned;\n                if (c !== null) {\n';
 const A_OW_ADOPTED = '                if (n.firstOwned !== null) continue;   // adopted during the dep walk\n';
 // :2577 onCleanup's first registration (12-space indent).
-const A_OW_CLEANUP = '            if (existing === undefined) currentOwner.cleanupFn = fn;\n';
+const A_OW_CLEANUP = '            if (existing === undefined) o.cleanupFn = fn;\n';
 // runOwnCleanup's multi-cleanup FIFO loop, a re-run (12-space indent; the fifo and this rows share it), and runDyingCleanup's, a disposal.
 const A_OW_LOOP = '            else for (let i = 0; i < cleanup.length; i++) { const fn = cleanup[i]; fn(); }\n';
 const A_OW_DYING = '            else for (let i = 0; i < cleanup.length; i++) {\n                const fn = cleanup[i];\n                try { fn(); } catch (e) {\n';
@@ -1082,7 +1082,7 @@ export const CONTROLS = deepFreeze([
     // setgen: a stale signal handle's set lands on the recycled resident: O9 stale-write.
     M('T-RC-setgen', 'tree', RC_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O9 lane=RECYCLE sig=stale-write known=none'],
-    }, { patches: [[A_RC_SETGEN, '        read.set = (value) => {\n            /* MUT */\n']] }),
+    }, { patches: [[A_RC_SETGEN, '        read.set = (value) => {\n            const birthGen = node.gen; /* MUT: also blinds the re-checks after equals (#80 L-21) */\n']] }),
     // readgen: a stale signal handle's peek reads the recycled resident: O9 stale-read.
     M('T-RC-readgen', 'tree', RC_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O9 lane=RECYCLE sig=stale-read known=none'],

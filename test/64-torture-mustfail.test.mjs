@@ -19,7 +19,7 @@
 //   tset  -- TB(40000) at the aset anchor: a transient 320 KB array in new_large_object_space every 40,000 set
 //            calls (8.1 B/op, nothing retained) -> `  whole nest:` (mean >= 2 or minor >= 1) + `  nest lane:` (b123).
 //   tcell -- TB(8000) (1.70 B/op, new_space) at the aun anchor (watch fires via untrack), the scheduler dispatch in
-//            flushEffects (qs) and fireConnect / fireDisconnect past their no-registration return (mreg) ->
+//            flushEffects (qs) and fireConnect / collectDisconnect past their no-registration return (mreg) ->
 //            `  whole watch:` / `  whole qs:` / `  whole mreg:` (mean >= 0.4 or minor >= 1) + the legacy
 //            `  watch lane:` / `  qs:` / `  mreg:` lines, and no nest cell (b123).
 //   aosr  -- a TORTURE mutant (TMUTANTS, b194 FILLER 194): drops '--no-use-osr' from ALLOC_LANE_ARGS, so the
@@ -89,7 +89,7 @@ const A_UN = '    function untrack(fn) {\n        const po = currentObserver, pg
     '        currentObserver = null;\n';
 const A_SCHED = '                                scheduler(node.schedulerThunk);  // reuse cached thunk\n';
 const A_CONN = '        const e = lifecycleMap.get(source);\n        if (e === undefined) return false;\n';
-const A_DISC = '        if (e === undefined) return;\n        const po = currentObserver, pg = po !== null ? po.gen : 0;\n' +
+const A_DISC = '        if (e === undefined) return errs;\n        const po = currentObserver, pg = po !== null ? po.gen : 0;\n' +
     '        const g = node.gen;\n';
 // kind -> list of [anchor, replacement] pairs; every anchor must occur exactly once in the kernel.
 // slow / lslow / val verbatim from the b61 qa recipe; slow re-anchored on 29731ff9 (b230 U3-PIN: F-b224-1 ALL3x split the

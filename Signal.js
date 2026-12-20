@@ -839,7 +839,8 @@ export function createRegistry(config) {
     // matching callback on each 0->1 / 1->0 step. A reg added during a fire was born in the target
     // phase, so that fire skips it; an off() clears `live` at once (EventTarget semantics). Every
     // callback runs in its own try/catch: one error is rethrown as-is, >= 2 become an AggregateError
-    // in registration order (only the error path allocates).
+    // in registration order (only the error path allocates); inside a disposal the onDisconnect errors go
+    // one by one into the disposal's list instead (edgeGone).
     // LEDGER #45: returns true when the hook disposed either endpoint (gen moved), i.e. the new
     // edge is gone; allocateLink then skips op 3. Only a boolean crosses the call (cold path).
     function fireConnect(source, target) {
@@ -873,30 +874,32 @@ export function createRegistry(config) {
         }
         return source.gen !== sg || target.gen !== tg;
     }
-    function fireDisconnect(node) {
+    // collectDisconnect runs the onDisconnect callbacks and adds their errors to `errs` (null = none) in throw order, by
+    // index as in a teardown. A disposal uses that list as it is (edgeGone); outside one fireDisconnect throws it.
+    function collectDisconnect(node, errs) {
         const e = lifecycleMap.get(node);
-        if (e === undefined) return;
+        if (e === undefined) return errs;
         const po = currentObserver, pg = po !== null ? po.gen : 0;
         const g = node.gen;
         currentObserver = null;
-        let threw = false, err0 = undefined, errs = null;
         for (let r = e.head; r !== null && node.gen === g; r = r.next) {
             if (!r.live || r.phase !== 1 || node.headSub !== null) continue;
             r.phase = 0;
             const f = r.onDisconnect;
             if (f === undefined) continue;
             try { f(); } catch (err) {
-                if (!threw) { err0 = err; threw = true; }
-                else if (errs === null) errs = [err0, err];
-                else errs.push(err);
+                if (errs === null) errs = [err]; else errs[errs.length] = err;
             }
         }
         // Restored on every path (each callback is caught above), as the 1.5 try/finally did.
         currentObserver = (po !== null && po.gen === pg) ? po : null;
-        if (threw) {
-            if (errs === null) throw err0;
-            throw new AggregateError(errs, "observeObservers: onDisconnect callbacks threw");
-        }
+        return errs;
+    }
+    function fireDisconnect(node) {
+        const errs = collectDisconnect(node, null);
+        if (errs === null) return;
+        if (errs.length === 1) throw errs[0];
+        throw new AggregateError(errs, "observeObservers: onDisconnect callbacks threw");
     }
     // LEDGER #40: the node object is pooled, so its lifecycleMap entry would outlive the handle
     // and hand its hooks to the slot's next resident. Cold: teardown / destroy call it only
@@ -1310,8 +1313,8 @@ export function createRegistry(config) {
      * list and entered, and keeps its `owner` pointer as the way back up. Order: op 2 pre-order,
      * children newest first, own cleanups, dep links (op 4, onDisconnect), sub links. Every phase
      * completes whatever the callbacks throw; their errors go into `errs` in throw order (null = none
-     * so far), which is returned. One exception: on one edge an onDisconnect error replaces the op-4
-     * listener's (fireOp4, LEDGER #46).
+     * so far), which is returned. One exception: on one edge the onDisconnect errors replace the op-4
+     * listener's (edgeGone, LEDGER #46).
      *
      * RE-ENTRANCY (A1.7, S8): a callback may dispose any node. One this walk already entered is dying,
      * so that is a no-op; a waiting one unlinks itself from its owner's list. Every list is popped from
@@ -1407,10 +1410,7 @@ export function createRegistry(config) {
                     activeLinks = (activeLinks - 1) | 0;
                     if ((mutationHook !== null || (lifecycleCount !== 0 && src.headSub === null)) &&
                         (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {
-                        try {
-                            if (mutationHook !== null) fireOp4(src, n);
-                            if (lifecycleCount !== 0 && src.headSub === null) fireDisconnect(src);
-                        } catch (e) {
+                        try { errs = edgeGone(src, n, errs); } catch (e) {
                             if (errs === null) errs = [e]; else errs[errs.length] = e;
                         }
                     }
@@ -1568,8 +1568,7 @@ export function createRegistry(config) {
             currentOwner.firstOwned = node;
         }
 
-        if (mutationHook !== null) mutationHook(1, node.id, node.flags | 0);
-        return node;
+        return node;   // op 1 (node-create) is fired by the constructors, once the node is complete (L-24)
     }
 
     /**
@@ -1781,8 +1780,9 @@ export function createRegistry(config) {
     var skipPreRunCleanup = null;   // one shot: the node whose next run-start cold half runs no cleanup
     /**
      * Drain the cleanups attached to a never-run node, catching every throw. Owned children
-     * first (cascadeOwned: all of them, whatever they throw; only an error of its closing flush
-     * arrives as a throw and replaces theirs), then the node's own list once (entries after a
+     * first (cascadeOwned: all of them, whatever they throw; an error of its closing flush arrives
+     * as a throw and replaces theirs, and so does a stack overflow at its entry, before any child
+     * was disposed), then the node's own list once (entries after a
      * throwing one are dropped, as at every re-run). Takes its own gen snapshot: a cleanup that
      * disposes / recycles the node stops the drain. Returns null when nothing threw, else the
      * errors in throw order. Only the node crosses the call; the errors array allocates on the
@@ -1821,12 +1821,11 @@ export function createRegistry(config) {
     }
     /**
      * The first run's error: one error as itself, several as an AggregateError in throw
-     * order with the body's error last when the body ran. Error path only.
+     * order with the body's error last when the body ran, a stack overflow among them as its `cause`
+     * (teardownError). Error path only.
      * @private
      */
-    function firstRunErrors(errs) {
-        return errs.length === 1 ? errs[0] : new AggregateError(errs, "cleanups threw before the body could run");
-    }
+    function firstRunErrors(errs) { return teardownError(errs, "cleanups threw before the body could run"); }
     /**
      * Never-run half of rerunCleanupEffect (D-b175-1 / -2): evalVersion 0 with no links means
      * no completed run left links -- the effect never ran, or a stale re-queue severed them
@@ -1863,8 +1862,9 @@ export function createRegistry(config) {
      * recycled by a cleanup or by its first body -> true (swallowed, as the body's catch
      * does). Else clear COMPUTING | STALE_READ, run the first body (runFirstBody) and cache E,
      * or AggregateError [cleanup errors..., body error], as the node's error (FLAG_HAS_ERROR,
-     * version = evalVersion = globalVersion) -> true. A computed with no dependencies keeps
-     * that error until disposed (D-b175-3), as a constant computed whose body threw does.
+     * version = evalVersion = the globalVersion from before the error was built) -> true. A computed
+     * with no dependencies keeps that error until disposed (D-b175-3), as a constant computed whose body
+     * threw does, unless it carries a stack overflow as its `cause`: then the next read runs the body again.
      * @private
      */
     function firstRunCleanupC(node) {
@@ -1883,10 +1883,13 @@ export function createRegistry(config) {
         runFirstBody(node, false);
         if (node.gen !== g) return true;
         if ((node.flags & 16 /* FLAG_HAS_ERROR */) !== 0) errs.push(node.value);
-        node.value = firstRunErrors(errs);
+        // firstRunErrors reads properties of the errors; a user getter among them may dispose the node or write its sources.
+        const v = globalVersion, e = firstRunErrors(errs);
+        if (node.gen !== g) return true;
+        node.value = e;
         node.flags |= 16 /* FLAG_HAS_ERROR */;
-        node.version = globalVersion;
-        node.evalVersion = globalVersion;
+        node.version = v;
+        node.evalVersion = v;
         return true;
     }
     /**
@@ -1968,8 +1971,9 @@ export function createRegistry(config) {
             if (node.gen === g) {
                 // S1 (ARG-E2 F1): a write reached this computed while its cleanups ran -> store err
                 // wrapped (undelivered); throwComputedError delivers it once and sets the far floor.
+                node.flags &= ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);   // before `new`, which can overflow
                 node.value = node.markEpoch !== m ? new UndeliveredCleanupError(err) : err;
-                node.flags = (node.flags | 16 /* FLAG_HAS_ERROR */) & ~(8 /* FLAG_COMPUTING */ | 64 /* FLAG_STALE_READ */);
+                node.flags |= 16 /* FLAG_HAS_ERROR */;
                 node.version = globalVersion;
                 node.evalVersion = globalVersion;
             } else unpinOwn(node);   // F-b224-1: disposed by the cleanup -> release its own pin
@@ -2316,9 +2320,11 @@ export function createRegistry(config) {
     // is absorbed (its value stays stored; this node does not re-run for it), and the node recovers on
     // the next write to a source it still links.
     function fireRecompute(node) { if (mutationHook !== null) fireOp5(node); }
-    function fireOp5(node) { try { mutationHook(5, node.id, 0); } catch (e) { activeObserverCurrentDep = null; throw e; } }
+    // A listener that disposed the node (gen moved) leaves no body to run: NO_BODY stands in, the frame unwinds as for a body
+    // that disposed its own node (#49). The slot is pinned until that unwind, so nobody else's computeFn is touched.
+    function fireOp5(node) { const g = node.gen; try { mutationHook(5, node.id, 0); } catch (e) { activeObserverCurrentDep = null; throw e; } if (node.gen !== g) node.computeFn = NO_BODY; }
     // Op 4 (edge removed), out of line for freeLink's size; runs only while a listener is installed. A
-    // listener that throws skips the caller's 1->0 step (freeLink, teardown), so the catch delivers it first; a throwing
+    // listener that throws skips freeLink's 1->0 step, so the catch delivers it first; a throwing
     // onDisconnect then replaces the listener's error (the #46 precedence).
     function fireOp4(s, t) { try { mutationHook(4, s.id, t.id); } catch (e) { if (lifecycleCount !== 0 && s.headSub === null) fireDisconnect(s); throw e; } }
     // FIX-R (A3, F5; D-AUD-3): checked at revert time, cold -- read.set / boxSet call it only after a set
@@ -2583,7 +2589,8 @@ export function createRegistry(config) {
      * at the ENTRY of severStale or computedRunTail skips that call's work (a stale tail stays linked; a stale read is not re-pulled).
      * An overflow at the cold-arm fixCursor call (dirty log only) leaves the live cursor null and skips the epilogue, as at those calls' own entries.
      * A never-evaluated node still runs its first body (body-first, firstRunCleanupC).
-     * Throws only on a cycle: the node re-entered while computing, or (#42) `depth`,
+     * Throws only for a receiver that is not a computed (TypeError, #94) or on a cycle: the node
+     * re-entered while computing, or (#42) `depth`,
      * the pre-walk recursion depth (a Smi), past nodePool.length -- an acyclic dep
      * chain is never deeper than the pool, so a cyclic dep graph throws CycleError
      * instead of overflowing the stack -- while nodePool.length is below the stack
@@ -2628,7 +2635,7 @@ export function createRegistry(config) {
         }
 
         if (shouldRun) {
-            if ((node.flags & 8 /* FLAG_COMPUTING */) !== 0) throwComputedCycle();
+            if ((node.flags & 9 /* FLAG_COMPUTED | FLAG_COMPUTING */) !== 1 /* FLAG_COMPUTED */) throwNotRunnable(node);   // running, or not a computed (#94)
             // B1 (r3) + FIX-CL (#55): stop if a cleanup disposed the node or threw (error cached). runCleanupC's
             // gen snapshot equals savedGen: no user code runs since the snapshot or the pre-walk's gen test.
             if (runCleanupC(node)) return;   // CROSS-EDGE L3->L2: dispose owned children before recompute
@@ -2785,7 +2792,7 @@ export function createRegistry(config) {
         read.set = (value) => {
             if (node.gen !== birthGen) return;
             const eq = node.equals;
-            if (eq && eq(node.value, value)) return;
+            if (eq && (eq(node.value, value) || node.gen !== birthGen)) return;   // equals may dispose this node (L-21)
             if (batchDepth > 0 && node.revertEpoch !== batchEpoch) {
                 node.preBatchValue = node.value;
                 node.preBatchVersion = node.version;
@@ -2795,9 +2802,13 @@ export function createRegistry(config) {
             node.value = value;
             // FIX-R (A3, F5; D-AUD-3): revert only if no reader of this node saw the intermediate value
             // (else it would look current and never re-run); revertBlocked is the cold check, called last.
-            if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq && eq(node.preBatchValue, value) && !revertBlocked(node)) {
-                node.version = node.preBatchVersion;
-                return;
+            if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq) {
+                const same = eq(node.preBatchValue, value);
+                if (node.gen !== birthGen) return;
+                if (same && !revertBlocked(node)) {
+                    node.version = node.preBatchVersion;
+                    return;
+                }
             }
             /* c8 ignore next -- 2^32 wraparound: || 1 skips the 0 "unset" sentinel (F29); A4 replaces this line */
             node.version = globalVersion = ((globalVersion + 1) | 0) || 1;
@@ -2808,7 +2819,8 @@ export function createRegistry(config) {
         read.subscribe = sharedSubscribe;  // shared: cold path, recovers via `this`
 
         read[NODE_PTR] = node;
-        read[NODE_GEN] = node.gen;
+        read[NODE_GEN] = birthGen;
+        if (mutationHook !== null) bornDead(node);
         return read;
     }
 
@@ -2861,7 +2873,8 @@ export function createRegistry(config) {
         read.subscribe = sharedSubscribe;
 
         read[NODE_PTR] = node;
-        read[NODE_GEN] = node.gen;
+        read[NODE_GEN] = birthGen;
+        if (mutationHook !== null) bornDead(node);
         return read;
     }
 
@@ -2910,7 +2923,7 @@ export function createRegistry(config) {
         const node = this[NODE_PTR];
         if (node.gen !== this[NODE_GEN]) return;
         const eq = node.equals;
-        if (eq && eq(node.value, value)) return;
+        if (eq && (eq(node.value, value) || node.gen !== this[NODE_GEN])) return;   // equals may dispose this node (L-21)
         if (batchDepth > 0 && node.revertEpoch !== batchEpoch) {
             node.preBatchValue = node.value;
             node.preBatchVersion = node.version;
@@ -2919,9 +2932,13 @@ export function createRegistry(config) {
         }
         node.value = value;
         // FIX-R (A3, F5): same guard as read.set.
-        if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq && eq(node.preBatchValue, value) && !revertBlocked(node)) {
-            node.version = node.preBatchVersion;
-            return;
+        if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq) {
+            const same = eq(node.preBatchValue, value);
+            if (node.gen !== this[NODE_GEN]) return;
+            if (same && !revertBlocked(node)) {
+                node.version = node.preBatchVersion;
+                return;
+            }
         }
         /* c8 ignore next -- 2^32 wraparound: || 1 skips the 0 "unset" sentinel (F29); A4 replaces this line */
         globalVersion = ((globalVersion + 1) | 0) || 1;
@@ -3011,6 +3028,7 @@ export function createRegistry(config) {
         const box = Object.create(SIGNAL_BOX_PROTO);
         box[NODE_PTR] = node;
         box[NODE_GEN] = node.gen;
+        if (mutationHook !== null) bornDead(node);
         return box;
     }
 
@@ -3032,6 +3050,7 @@ export function createRegistry(config) {
         const box = Object.create(COMPUTED_BOX_PROTO);
         box[NODE_PTR] = node;
         box[NODE_GEN] = node.gen;
+        if (mutationHook !== null) bornDead(node);
         return box;
     }
 
@@ -3106,8 +3125,10 @@ export function createRegistry(config) {
         // tail after the catch and the returned handle (disposeFn guard + NODE_GEN
         // stamp) key on this pre-run gen and never touch the slot's new resident.
         const birthGen = node.gen;
+        if (mutationHook !== null) bornDead(node);
         try {
-            if (node.scheduler) {
+            if (node.gen !== birthGen) { /* an op-1 listener disposed it: no first run, the handle below is stale from birth (L-24) */ }
+            else if (node.scheduler) {
                 const gen = node.gen | 0;
                 // Cache the gen-bound thunk so re-schedules reuse the same closure.
                 // The inline guard preserves ABA correctness across dispose+recycle
@@ -3362,10 +3383,12 @@ export function createRegistry(config) {
      * @param {() => void} fn
      */
     function onCleanup(fn) {
-        if (currentOwner !== null && currentOwner.flags !== 0) {
-            const existing = currentOwner.cleanupFn;
-            if (existing === undefined) currentOwner.cleanupFn = fn;
-            else if (typeof existing === "function") currentOwner.cleanupFn = [existing, fn];
+        if (typeof fn !== "function") throwNotCleanup();   // out of line: this body stays under 100 B (Maglev small-function limit)
+        const o = currentOwner;
+        if (o !== null && o.flags !== 0) {
+            const existing = o.cleanupFn;
+            if (existing === undefined) o.cleanupFn = fn;
+            else if (typeof existing === "function") o.cleanupFn = [existing, fn];
             else existing.push(fn);
         }
     }
@@ -3577,9 +3600,12 @@ export function createRegistry(config) {
      * while a flush, dispose, reset, batch, computed / effect body or onGraphMutation listener is
      * in flight (C-RESET D-4). A reset() from a cleanup of an owner's top-level re-run disposes
      * everything that is still live, but leaves the nodes already being disposed to that re-run:
-     * their remaining cleanups run after reset() returned.
+     * their remaining cleanups run after reset() returned. The re-running node itself is disposed by
+     * that reset(), its onCleanup functions included; only when one of those called reset() do the
+     * later ones run after it returned.
      *
-     * stats(): the live gauges (signals, computeds, effects, activeNodes, activeLinks) fall to 0;
+     * stats(): the live gauges (signals, computeds, effects, activeNodes, activeLinks) fall to 0
+     * (after such a nested reset() they still count the nodes being disposed, until those finish);
      * totalAllocations and poolGrowths are kept; totalDisposals grows by the nodes disposed;
      * capacities and pools stay (C-RESET D-1). Node ids continue (nodeSeq is not rewound). Every
      * old handle reads undefined and its set is a no-op. Allocates nothing unless a cleanup or
@@ -3781,8 +3807,9 @@ export function createRegistry(config) {
     function forEachObserver(handle, fn) {
         const node = liveNode(handle);
         if (node === undefined) return;
-        let l = node.headSub;
-        while (l !== null) { const nx = l.nextSub; fn(describeNode(l.target)); l = nx; }
+        const a = [];
+        for (let l = node.headSub; l !== null; l = l.nextSub) a.push(l.target, l.target.gen);
+        visitNodes(a, fn);
     }
     /** Iterate this node's OWNED children (v1.2 owner tree). Additive 1.3 API
      *  prototype: lets devtools/studio walk + render the ownership hierarchy
@@ -3790,8 +3817,9 @@ export function createRegistry(config) {
     function forEachOwned(handle, fn) {
         const node = liveNode(handle);
         if (node === undefined) return;
-        let c = node.firstOwned;
-        while (c !== null) { const nx = c.nextOwned; fn(describeNode(c)); c = nx; }
+        const a = [];
+        for (let c = node.firstOwned; c !== null; c = c.nextOwned) a.push(c, c.gen);
+        visitNodes(a, fn);
     }
     /** Descriptor of this node's owner, or undefined (top-level / stale handle). */
     function ownerOf(handle) {
@@ -3802,8 +3830,9 @@ export function createRegistry(config) {
     function forEachSource(handle, fn) {
         const node = liveNode(handle);
         if (node === undefined) return;
-        let l = node.headDep;
-        while (l !== null) { const nx = l.nextDep; fn(describeNode(l.source)); l = nx; }
+        const a = [];
+        for (let l = node.headDep; l !== null; l = l.nextDep) a.push(l.source, l.source.gen);
+        visitNodes(a, fn);
     }
 
     // === SNAPSHOT / RESTORE (1.6.0) -- COLD, in-process time-travel ==========
@@ -3854,6 +3883,8 @@ export function createRegistry(config) {
             throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
         }
         if (hookDepth > 0) throw new Error("[lite-signal] snapshot: graph not settled (onGraphMutation listener running)");
+        // #53: a body that disposed its own node is still running, with no observer and no COMPUTING node left.
+        if (cursorDepth !== 0) throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
         const out = [];
         const poolLen = nodePool.length;
         // D-J: index every live node's subscriber list first (a dep's source may sit later in
@@ -4414,15 +4445,15 @@ export function createRegistry(config) {
      * push(): near the stack limit that call can throw and lose the error.
      * @private
      */
-    function teardownError(errs) {
+    function teardownError(errs, msg = "dispose: cleanups or listeners threw") {
         if (errs.length === 1) return errs[0];
         let o = null;
         for (let i = 0; i < errs.length && o === null; i++) {
             try { o = overflowIn(errs[i]); } catch { o = null; }   // a user error's own accessor may throw
         }
         return o === null
-            ? new AggregateError(errs, "dispose: cleanups or listeners threw")
-            : new AggregateError(errs, "dispose: cleanups or listeners threw", { cause: o });
+            ? new AggregateError(errs, msg)
+            : new AggregateError(errs, msg, { cause: o });
     }
     /**
      * The engine's stack overflow in an error: the error itself, or the `cause` of an AggregateError;
@@ -4506,6 +4537,37 @@ export function createRegistry(config) {
         }
         return errs;
     }
+    // forEach* (L-37 / L-38): the list is taken before the first callback, which may free or recycle any link or node of
+    // it. `a` = node, gen, node, gen, ...: a node disposed since is skipped, one linked since is not visited.
+    function visitNodes(a, fn) {
+        for (let i = 0; i < a.length; i += 2) { const n = a[i]; if (n.gen === a[i + 1]) fn(describeNode(n)); }
+    }
+    // Op 1 (node-create), fired last by each constructor (L-24): the handle is stamped with the birth gen, so a listener
+    // that disposes the node (through its owner) leaves a stale handle, never one that fits the slot's next resident.
+    function bornDead(node) { const g = node.gen; mutationHook(1, node.id, node.flags | 0); return node.gen !== g; }
+    // #94: refreshComputed's one cold exit. A signal or effect node gets here only through a wrong receiver
+    // (computedBox.get.call(signalBox)): a signal's evalVersion never passes for a fresh computed, so the hot reads need no test.
+    function throwNotRunnable(node) {
+        if ((node.flags & 1 /* FLAG_COMPUTED */) === 0) throw new TypeError("[lite-signal] get / peek: receiver is not a computed");
+        throwComputedCycle();
+    }
+    function throwNotCleanup() { throw new TypeError("[lite-signal] onCleanup: fn must be a function"); }   // #50
+    /**
+     * The events of one edge a teardown removed: op 4, then onDisconnect when it was the last subscriber. Adds their errors
+     * to `errs` in throw order and returns it. An onDisconnect error replaces the op-4 listener's (LEDGER #46). @private
+     */
+    function edgeGone(src, n, errs) {
+        const k = errs === null ? 0 : errs.length;
+        let threw = false, err;
+        if (mutationHook !== null) {
+            try { mutationHook(4, src.id, n.id); } catch (e) { err = e; threw = true; }
+        }
+        if (lifecycleCount !== 0 && src.headSub === null) errs = collectDisconnect(src, errs);
+        if (threw && (errs === null || errs.length === k)) {
+            if (errs === null) errs = [err]; else errs[k] = err;
+        }
+        return errs;
+    }
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to
@@ -4525,6 +4587,8 @@ var defaultRegistry = createRegistry();
 // teardown starts a new operation and charges the budget; the end of a flush sets it (flushEffects).
 var tdOpen = 0, tdFresh = 0, tdBudget = 0;
 class WalkCycleError extends Error {}   // a class of its own only so that tripError recognises it
+
+function NO_BODY() {}
 
 export function setDefaultRegistry(registry) {
     defaultRegistry = registry;

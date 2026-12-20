@@ -189,13 +189,13 @@ describe("A3 forged UndeliveredCleanupError: X's read fails closed, the recycled
         assert.deepEqual(r.snapshot().nodes.find((n) => n.id === r.nodeId(X)), recInner);
     });
     it("[PIN] observer recycled into s3: s3's snapshot markEpoch is unchanged by the delivery (the stale-mark never lands on a stranger)", () => {
-        const r = createRegistry({ maxNodes: 64 }); let Y, s3 = null, mark0 = null;
-        const forged = Object.create(P, { err: { get() { if (s3 === null) { r.dispose(Y); s3 = r.signal(9); mark0 = r.snapshot().nodes.find((n) => n.id === r.nodeId(s3)).markEpoch; } return 7; } } });
+        const r = createRegistry({ maxNodes: 64 }); let Y, s3 = null;
+        const forged = Object.create(P, { err: { get() { if (s3 === null) { r.dispose(Y); s3 = r.signal(9); } return 7; } } });
         const X = r.computed(() => { throw forged; });
         Y = r.computed(() => X());
         try { Y(); } catch (e) { /* 7 or forged */ }
         assert.notEqual(s3, null, "the getter never ran");
-        assert.equal(r.snapshot().nodes.find((n) => n.id === r.nodeId(s3)).markEpoch, mark0);
+        assert.equal(r.snapshot().nodes.find((n) => n.id === r.nodeId(s3)).markEpoch, 0);   // a signal is never marked; snapshot() refuses inside the getter (S8)
         assert.strictEqual(s3(), 9);
     });
     it("[RED] err read once: a getter whose 2nd read recycles X is never read twice: the X read throws 7, calls 1, s2 null, a 2nd read throws 7 (kills READ2W, READ2T)", () => {

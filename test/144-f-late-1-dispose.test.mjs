@@ -236,7 +236,7 @@ const MUTLINES = {
 //  FLUSHREV-G / -O (A13 mutants GUARDNOFLUSHTEST / OWNNOFLUSHTEST): a cleanup write-then-revert inside a flush is not bracketed: C recomputes once.
 //  RESTOREOWN A12: the child made after the dispose belongs to P: 1 first run, 0 runs after P is disposed; live = y, x, the reader.
 //  EPOCH-G / -O (review 1, mutants GUARDNOEPOCH / OWNNOEPOCH): a write-then-revert inside the closing bracket: C and F do not run.
-//  NOGEN-O (mutant NOGENOBS): the stale observer is not restored: snapshot ok, links 1, live 3.
+//  NOGEN-O (mutant NOGENOBS): the stale observer is not restored: reset() finds no observer, links 1, live 3 (1.6.1: snapshot ok; #53 refuses it there).
 //  BT-W / BT2-W (mutant GUARDORDER): Y surfaces (#64), the bracket is closed: the bystander write runs its effect once, reset ok.
 //  OWN-BT (mutant OWNSWALLOW): Y wins over the cleanup's X (Q4 (a)), F ran once, the later write flushes; live 6 = x t q, two effects, k (R-1: the child is gone; 1.6.1: 7).
 //  OWN-T1 (mutant OWNFINALLYDROP): the cleanup's X surfaces from k(), the bracket is closed: the later write flushes, reset ok.
@@ -251,7 +251,7 @@ EXPECT["rows-new"] = [
     "FLUSHREV-O C runs 1 F runs 0 s 0",
     "EPOCH-G C runs 0 F runs 0 s 5",
     "EPOCH-O C runs 0 F runs 0 s 5",
-    "NOGEN-O snap ok links 1 live 3",
+    "NOGEN-O reset: no observer links 1 live 3",
     "BT-W got Y e2 1 q runs after write 1 reset ok",
     "BT2-W got Y e2 1 q runs after write 1 reset ok",
     "OWN-BT got Y F 1 q runs after write 1 live 6",

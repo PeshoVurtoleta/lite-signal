@@ -22,7 +22,7 @@
  * Per-row marking is in the comment above each row; the counts per build are in
  * .handoff/b176-evidence/bt1/RED-<build>.txt.
  * Every row title starts with its [RED] / [R0] / [PARITY] tag (checked against the per-build runs of b176: RED 52, R0 13,
- * PARITY 17 of 82 rows) or, since 1.6.2, [R162] (A4, A6, P3, PE, CAP, CAP5, CAPN3, Pi, B3 disposed branch, AUD-E1 A5; CAPL is new).
+ * PARITY 17 of 82 rows) or, since 1.6.2, [R162] (A4, A5 #50, A6, P3, PE, CAP, CAP5, CAPN3, Pi, B3 disposed branch, AUD-E1 A5; CAPL is new).
  * PARITY rows include the unchanged A8 A9 D1 R5 F1, P7, S5c, REARM S2c, A7D (dropped entry), Pa-Pc, Pj.
  *
  * LEDGER #55 (FIXED by this shape) and #56 (FIXED in 1.6.2 by ruling R-1: a disposal finishes whatever a cleanup throws. Before,
@@ -121,24 +121,26 @@ describe("FIX-CL: throwing re-run cleanup does not wedge (LEDGER #55)", () => {
         assert.deepEqual(log, [0, "!E"]);
     });
 
-    it("[R0] A5 #50: onCleanup(5) throws TypeError /fn is not a function/ at re-run; the next write runs the body", () => {
+    it("[R162] A5 #50: onCleanup(5) throws TypeError at the call, inside the body; the list keeps the good cleanup; the next write runs the body", () => {
         const r = createRegistry();
         const p = r.signal(0);
-        let runs = 0;
+        let runs = 0, cleans = 0, bad = false;
         r.effect(() => {
             p();
             runs++;
-            r.onCleanup(() => {});
-            r.onCleanup(5);
+            r.onCleanup(() => { cleans++; });
+            if (bad) r.onCleanup(5);
         });
         assert.equal(runs, 1);
+        bad = true;
+        // 1.6.1: this write threw nothing; the next one threw "fn is not a function" before the body (runs stayed 2)
         const e = thrown(() => p.set(1));
         assert.ok(e instanceof TypeError);
-        assert.match(e.message, /fn is not a function/);
-        assert.equal(runs, 1);
+        assert.equal(e.message, "[lite-signal] onCleanup: fn must be a function");
+        assert.deepEqual([runs, cleans], [2, 1]);
+        bad = false;
         assert.equal(thrown(() => p.set(2)), NOBODY);
-        // the failed run consumed the cleanup list, so write 2 runs the body
-        assert.equal(runs, 2);
+        assert.deepEqual([runs, cleans], [3, 2]);
     });
 
     it("[R0] A7 skip rule: cleanups a, b (throws), c -> log [a, b]; c never runs; the next write runs the body", () => {

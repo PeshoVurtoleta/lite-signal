@@ -70,17 +70,19 @@ const SRC = readFileSync(KPATH, 'utf8');
 // 1.6.2 (dispose redesign) re-pinned on 4f6a61f2, HOT_BODY_PRINT run 2026-12-20: code moved in flushEffects (`tdFresh = tdOpen` in the finally),
 // allocateLink (the dead-target gate tests the kind bits, a dying target holds 256) and disposeNode (opener only); enterDeath + teardown are new;
 // executeEffect + createNode + freeLink moved by comment text only; the other 8 unchanged. Bytecode (test/118) flushEffects 440 -> 448.
+// 1.6.2 small fixes re-pinned on 9e0e6d9b, HOT_BODY_PRINT run 2026-12-20: createNode (op 1 moved to the constructors), teardown (an edge's events in edgeGone),
+// refreshComputed (the running test also refuses a node that is no computed); the other 13 unchanged.
 const PINS = {
     flushEffects: { sha16: '4980a9ee65911396', bytes: 2903 },
     executeEffect: { sha16: '2549ebbcaa08cedd', bytes: 4579 },
-    createNode: { sha16: 'b866310cb7878205', bytes: 3908 },
+    createNode: { sha16: '7f91284c05671191', bytes: 3918 },
     nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
     disposeNode: { sha16: 'b93fe316714defe2', bytes: 1188 },
     enterDeath: { sha16: '0cb75b5406d305f3', bytes: 524 },
-    teardown: { sha16: 'd92c1c7e85ca9e8d', bytes: 9312 },
+    teardown: { sha16: 'bc30996672e00d22', bytes: 9148 },
     effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
     pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
-    refreshComputed: { sha16: '08c749551d1dc704', bytes: 5631 },
+    refreshComputed: { sha16: 'b16e7a1461b01a15', bytes: 5707 },
     boxGet: { sha16: '2938d89e667b9f07', bytes: 640 },
     boxComputedGet: { sha16: '5940c249c8717ecf', bytes: 618 },
     readSignal: { sha16: 'bb06aefbf682ef8f', bytes: 605 },

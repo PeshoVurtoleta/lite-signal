@@ -1,6 +1,6 @@
 // 125-pinned-residuals.test.mjs -- b230 U3 B2 (F-b224-1 ALL3x pinned-slot fix): behaviour rows, Part 2 (Part 1 = test/124).
 // Families: A-R1-{HAZ1,FIRST,NEST,UNWIND,UDESTROY}; A-ARM-THROW-{RE,RC,FE,FC}; A-ARM-RESET (+ ZEROARM controls); A-L34 (+ honest
-// A-L34-LATCH, no teeth claimed); A-KNOWN-{L21,L21B,L22,L24,L37,L38,R1CAV,R1CAP}; L6 / L7 FIXED (1.6.2 / 1.6.1, same describe); A-INSTR-{O1,O1c,O1f} + firing controls;
+// A-L34-LATCH, no teeth claimed); A-KNOWN-{R1CAV,R1CAP}; L6, L21, L21B, L22, L24, L37, L38 / L7 FIXED (1.6.2 / 1.6.1, same describe); A-INSTR-{O1,O1c,O1f} + firing controls;
 // reach rows for CTLREENTER (instr.mjs) and B1's CTLR1D / CTLR1{RE,RC,FE,FC}; A-RETAIN. A-ZGC lives in fixtures/b228/gc-child.mjs
 // (a --expose-gc --single-threaded child; spawned by the last describe here).
 // Oracle: EXP below = the b229 U2 outputs on the coded build (.handoff/b228/u2/out/{probes,new}/*.jsonl, run from the research probes
@@ -34,6 +34,9 @@ const ENG = process.env.LS_ENGINE || join(HERE, "..", "Signal.js");
 //   2000 iterations (CapacityError at 1021 on the leaked nodes; arm / hand-out / pin counts follow the iterations).
 // - unwind CYC: no retries left to cap, so no CycleError (R-7's limit of 500000 new nodes is far away): see unwindRows. active 0 (206000).
 // - locals L6-OP2: fixed, see "L6 FIXED".
+// 1.6.2 small fixes (LEDGER #80), locals + l21b, old = 1.6.1: L-21 / L-22 the set is a no-op once equals disposed its signal (yv 1, yRuns 2);
+// L-24 op 1 fires last and the handle is stale from birth: z keeps 5, no body runs (z read 9, alias true; mv is gone = undefined); L-37 / L-38
+// the walk goes over the list as it was: ids 0 and 2 (it ended early, threw "reading 'gen'" or visited the new node). No row is a defect now.
 const EXP = {
   "haz1": [
     {"row":"haz1/effect/fill/Z/grow","before":{"active":1024,"pool":1024},"err":null,"touched":{"Y":false,"Z":false},"log":"X:run:0 | C1:cleanup | X:disposed | Y:run | Z:run | Z=7 | Y:created | --after | Z()=7 | Z:cleanup | Y:cleanup | Y:disposed-by-test","after":1022,"pool":1280,"ps":null},
@@ -187,17 +190,17 @@ const EXP = {
     {"row":"L7-DW/onDisconnect/rdispose","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/rdispose","pol":"grow","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"grow","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"grow","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"grow","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
+    {"row":"L2122-EQ/signal","pol":"grow","err":null,"yv":"Y","defect":false,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L2122-EQ/box","pol":"grow","err":null,"yv":"Y","defect":false,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L24-OP1/computed","pol":"grow","err":null,"zv":5,"zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L24-OP1/effect","pol":"grow","err":null,"zv":5,"mv":"function","zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L24-OP1/computedBox","pol":"grow","err":null,"zv":5,"zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L3738/forEachObserver/norecycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3,5],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":2,"pool":1024}},
+    {"row":"L3738/forEachObserver/recycle","pol":"grow","err":null,"ids":[3,4,5],"seen":[3,5],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":3,"pool":1024}},
+    {"row":"L3738/forEachSource/norecycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2,4],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":2,"pool":1024}},
+    {"row":"L3738/forEachSource/recycle","pol":"grow","err":null,"ids":[2,3,4],"seen":[2,4],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":3,"pool":1024}},
+    {"row":"L3738/forEachOwned/norecycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,3],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L3738/forEachOwned/recycle","pol":"grow","err":null,"ids":[5,4,3],"seen":[5,3],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":1,"pool":1024}},
     {"row":"L9-OP4","pol":"grow","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}},
     {"row":"L1-PW","pol":"throw","err":null,"caught":"Error:disc","Y1":true,"Y2":true,"defect":false,"log":"X:0 | D:disposedX | Y:0 | D:set-t | s:onDisconnect-throw | Y:1 | --after | Y:2","stats":{"active":5,"links":2,"pool":1024}},
     {"row":"L34/effect/call/d0","pol":"throw","err":null,"Yc":true,"zEarly":false,"yEarly":false,"yCleanupAtTest":true,"zCleanupAtTest":true,"activeMid":2,"defect":false,"log":"C:cleanup | P:re-disposed | Y:run | Z:run | Y:created | --after | Z:cleanup | Y:cleanup | Y:disposed-by-test","stats":{"active":0,"links":0,"pool":1024}},
@@ -212,51 +215,51 @@ const EXP = {
     {"row":"L7-DW/onDisconnect/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/call","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
     {"row":"L7-DW/op4/rdispose","pol":"throw","err":null,"Yc":true,"Y1":true,"defect":false,"log":"X:run | X:re-disposed | Y:0 | --after | Y:1","stats":{"active":4,"links":1,"pool":1024}},
-    {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":1,"defect":true,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | c:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/effect","pol":"throw","err":null,"zv":5,"mv":"function","zv2":5,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | e:run | made","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L24-OP1/computedBox","pol":"throw","err":null,"zv":5,"mv":9,"zv2":9,"alias":true,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":true,"log":"hook:O-disposed,z-created | made | cb:run","stats":{"active":2,"links":0,"pool":1024}},
-    {"row":"L3738/forEachObserver/norecycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[5],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachObserver/recycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3,6],"walkErr":null,"stranger":[6],"skipped":[5],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachSource/norecycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2],"walkErr":"TypeError:null.gen","stranger":[],"skipped":[4],"defect":true,"log":"","stats":{"active":4,"links":2,"pool":1024}},
-    {"row":"L3738/forEachSource/recycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2,1],"walkErr":null,"stranger":[1],"skipped":[4],"defect":true,"log":"","stats":{"active":5,"links":3,"pool":1024}},
-    {"row":"L3738/forEachOwned/norecycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,4],"walkErr":null,"stranger":[],"skipped":[3],"defect":true,"log":"","stats":{"active":4,"links":0,"pool":1024}},
-    {"row":"L3738/forEachOwned/recycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,6],"walkErr":null,"stranger":[6],"skipped":[3],"defect":true,"log":"","stats":{"active":5,"links":1,"pool":1024}},
+    {"row":"L2122-EQ/signal","pol":"throw","err":null,"yv":"Y","defect":false,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L2122-EQ/box","pol":"throw","err":null,"yv":"Y","defect":false,"log":"eq:s-disposed,y-created","stats":{"active":1,"links":0,"pool":1024}},
+    {"row":"L24-OP1/computed","pol":"throw","err":null,"zv":5,"zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L24-OP1/effect","pol":"throw","err":null,"zv":5,"mv":"function","zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L24-OP1/computedBox","pol":"throw","err":null,"zv":5,"zv2":5,"alias":false,"statsKinds":{"signals":1,"computeds":0,"effects":-1},"defect":false,"log":"hook:O-disposed,z-created | made","stats":{"active":2,"links":0,"pool":1024}},
+    {"row":"L3738/forEachObserver/norecycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3,5],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":2,"pool":1024}},
+    {"row":"L3738/forEachObserver/recycle","pol":"throw","err":null,"ids":[3,4,5],"seen":[3,5],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":3,"pool":1024}},
+    {"row":"L3738/forEachSource/norecycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2,4],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":2,"pool":1024}},
+    {"row":"L3738/forEachSource/recycle","pol":"throw","err":null,"ids":[2,3,4],"seen":[2,4],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":3,"pool":1024}},
+    {"row":"L3738/forEachOwned/norecycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,3],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":4,"links":0,"pool":1024}},
+    {"row":"L3738/forEachOwned/recycle","pol":"throw","err":null,"ids":[5,4,3],"seen":[5,3],"walkErr":null,"stranger":[],"skipped":[],"defect":false,"log":"","stats":{"active":5,"links":1,"pool":1024}},
     {"row":"L9-OP4","pol":"throw","err":null,"disc":0,"conn":0,"defect":false,"log":"hook:s-disposed,Y-created","stats":{"active":1,"links":0,"pool":1024}}
   ],
   "l21b": [
-    {"row":"L21/signal/eq1/retfalse/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":1,"yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq1/retfalse/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq1/retfalse/nodispose/grow","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
     {"row":"L21/signal/eq1/rettrue/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq1/rettrue/nodispose/grow","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/signal/eq2/retfalse/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq2/retfalse/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq2/retfalse/nodispose/grow","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/signal/eq2/rettrue/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq2/rettrue/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq2/rettrue/nodispose/grow","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq1/retfalse/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":1,"yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq1/retfalse/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq1/retfalse/nodispose/grow","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
     {"row":"L21/box/eq1/rettrue/dispose/grow","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq1/rettrue/nodispose/grow","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq2/retfalse/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq2/retfalse/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq2/retfalse/nodispose/grow","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq2/rettrue/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq2/rettrue/dispose/grow","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq2/rettrue/nodispose/grow","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/signal/eq1/retfalse/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":1,"yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq1/retfalse/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq1/retfalse/nodispose/throw","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
     {"row":"L21/signal/eq1/rettrue/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq1/rettrue/nodispose/throw","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/signal/eq2/retfalse/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq2/retfalse/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq2/retfalse/nodispose/throw","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/signal/eq2/rettrue/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/signal/eq2/rettrue/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/signal/eq2/rettrue/nodispose/throw","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq1/retfalse/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":1,"yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq1/retfalse/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq1/retfalse/nodispose/throw","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
     {"row":"L21/box/eq1/rettrue/dispose/throw","eqCalls":1,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq1/rettrue/nodispose/throw","eqCalls":1,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq2/retfalse/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq2/retfalse/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq2/retfalse/nodispose/throw","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null},
-    {"row":"L21/box/eq2/rettrue/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":2,"yRunsAfterSetY2":3,"defect":true},
+    {"row":"L21/box/eq2/rettrue/dispose/throw","eqCalls":2,"err":null,"sameSlot":true,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":false},
     {"row":"L21/box/eq2/rettrue/nodispose/throw","eqCalls":2,"err":null,"sameSlot":false,"yv":"Y","yRuns":1,"yRunsAfterSetY2":2,"defect":null}
   ]
 };
@@ -364,12 +367,12 @@ describe("A-L34-LATCH (honest row, NO teeth claimed: the effect-handle `Ph()` re
   });
 });
 
-// ---------------------------------------------------------------- A-KNOWN (full measured defect; KNOWN = still defective by design)
-const KNOWN = { L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
-describe("A-KNOWN: the user-callback LOCALS holders stay KNOWN (full-output deepEqual of the measured defect)", () => {
-  for (const [id, re] of Object.entries(KNOWN)) for (const pol of POLS) it(id + " x " + pol, async () => {
+// ---------------------------------------------------------------- A-KNOWN (KNOWN = still defective by design: R1CAP / R1CAV; FIXED = was KNOWN before)
+const FIXED = { L21: /^L2122-EQ\/signal$/, L22: /^L2122-EQ\/box$/, L24: /^L24-OP1\//, L37: /^L3738\/(forEachObserver|forEachSource)\//, L38: /^L3738\/forEachOwned\// };
+describe("A-KNOWN: the user-callback LOCALS holders are FIXED (1.6.2), the R1 capacity residuals stay KNOWN (full-output deepEqual)", () => {
+  for (const [id, re] of Object.entries(FIXED)) for (const pol of POLS) it(id + " FIXED x " + pol, async () => {
     const want = byPol(EXP.locals, pol).filter((r) => re.test(r.row));
-    assert.ok(want.length >= 1);
+    assert.ok(want.length >= 1); assert.ok(want.every((r) => r.defect === false));
     assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => re.test(r.row))), want);
   });
   // L6 FIXED (1.6.2, LEDGER #80 L-6, KNOWN-BUGS 2.1): the node is dead before op 2 is announced, so the listener's dispose is a no-op and Y gets
@@ -386,9 +389,9 @@ describe("A-KNOWN: the user-callback LOCALS holders stay KNOWN (full-output deep
     assert.deepEqual([want.length, want.some((r) => r.defect)], [4, false]);
     assert.deepEqual(jr(byPol(await localsRows(await eng("")), pol).filter((r) => /^L7-DW\//.test(r.row))), want);
   });
-  for (const pol of POLS) it("L21B x " + pol + " (second equals inside batch(); 16 rows, yRuns 2 on the disposing rows)", async () => {
+  for (const pol of POLS) it("L21B FIXED x " + pol + " (second equals inside batch(); 16 rows, yRuns 1 on every row)", async () => {
     const want = byPol(EXP.l21b, pol);
-    assert.equal(want.length, 16);
+    assert.equal(want.length, 16); assert.ok(want.every((r) => r.yRuns === 1 && !r.defect));
     assert.deepEqual(jr(byPol(l21bRows(await eng("")), pol)), want);
   });
   // R1-capacity (D-b227-2; PROPOSAL "Residuals after ALL3"): a create inside a cleanup arm with the pool exactly full can no longer

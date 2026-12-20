@@ -6,7 +6,7 @@
 // (98a481c / Signal.js 2f7974f3 = .handoff/b120-before) and pass after; PARITY / GC / retention rows pass on both.
 // RED (12): computed init + re-run; computedBox init + re-run; effect init + re-run; scheduler initial schedule; onCleanup
 // array of 2 and of 3; restored computed + restored effect; computed(new Function('return this')) -> globalThis.
-// PARITY: later scheduler schedule (flush path); single onCleanup; G2 error CLASS only; G3 op-5 listener disposes the node.
+// PARITY: later scheduler schedule (flush path); single onCleanup; G2 error CLASS only; G3 op-5 listener disposes the computed.
 // Rows that write this.x are guarded by `if (this !== undefined)` (strict ESM: undefined this would throw).
 // Kernel: LITE_SIGNAL_KERNEL (absolute path), default ../Signal.js. GC rows need --expose-gc (else SKIP).
 // MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
@@ -163,9 +163,9 @@ describe('G2 error CLASS only (message text may change)', () => {
 });
 
 describe('G3 op-5 listener disposes the node being recomputed', () => {
-    // Values below were OBSERVED on the before build 98a481c / Signal.js 2f7974f3 and must be identical after (the
+    // The computed row was OBSERVED on the before build 98a481c / Signal.js 2f7974f3 and must be identical after (the
     // computeFn load stays AFTER fireRecompute, so the op-5 hook still fires first and the body never runs).
-    it('PARITY effect: dispose inside op 5 -> s.set throws TypeError, body not re-run, node gone', () => {
+    it('FIXED effect (LEDGER #49): dispose inside op 5 -> s.set does not throw, body not re-run, node gone', () => {
         const r = createRegistry();
         const s = r.signal(0);
         let runs = 0, armed = false, effId = -1, lastId = -1, stop = null, fired = 0, cls = null;
@@ -177,7 +177,7 @@ describe('G3 op-5 listener disposes the node being recomputed', () => {
         effId = lastId; armed = true;
         try { s.set(1); } catch (e) { cls = e.constructor; }
         assert.equal(fired, 1);
-        assert.equal(cls, TypeError);
+        assert.equal(cls, null, 'no throw');   // 1.6.1: TypeError (the disposed node had no body to call)
         assert.equal(runs, 1, 'body did not run again');
         assert.equal(r.stats().activeNodes, 1, 'only the signal remains');
         s.set(2);

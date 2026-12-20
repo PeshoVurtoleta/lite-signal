@@ -165,9 +165,11 @@ describe('A5 SRC-PIN REGRESSION (AUD-E2): the hot body-run counter is gone', () 
     it('no `evalCount` token anywhere in the source (code or comment)', () => {
         assert.equal((SRC.match(/\bevalCount\b/g) || []).length, 0);
     });
-    it('fireRecompute is exactly `if (mutationHook !== null) fireOp5(node);` and fireOp5 restores the context then rethrows', () => {
+    it('fireRecompute is exactly `if (mutationHook !== null) fireOp5(node);`, fireOp5 restores the context then rethrows, and NO_BODY stands in for a node its listener disposed', () => {
         assert.equal(countOf('function fireRecompute(node) { if (mutationHook !== null) fireOp5(node); }'), 1);
-        assert.equal(countOf('function fireOp5(node) { try { mutationHook(5, node.id, 0); } catch (e) { activeObserverCurrentDep = null; throw e; } }'), 1);
+        // 1.6.1: without the gen test and NO_BODY (LEDGER #49)
+        assert.equal(countOf('function fireOp5(node) { const g = node.gen; try { mutationHook(5, node.id, 0); } catch (e) { activeObserverCurrentDep = null; throw e; } if (node.gen !== g) node.computeFn = NO_BODY; }'), 1);
+        assert.equal(countOf('function NO_BODY() {}'), 1);
         assert.equal(countOf('function fireRecompute('), 1);
     });
     it('`revertBlocked(node)` has exactly 2 call sites (read.set, boxSet) plus its definition; the capture `preBatchEvals = globalVersion` appears exactly 2 times', () => {

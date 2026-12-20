@@ -92,12 +92,12 @@ row('EPOCH-O', () => {
     return 'C runs ' + (c - c0) + ' F runs ' + (f - f0) + ' s ' + s.peek();
 });
 // NOGEN-O: a computed disposes an effect at top level; the closing flush runs an effect that disposes the computed itself, so the
-// saved observer is stale (gen changed): it must NOT be restored, and snapshot() afterwards must see no observer. Kills NOGENOBS.
+// saved observer is stale (gen changed): it must NOT be restored, and reset() afterwards must see no observer (it names the open body; snapshot() refuses any running body, #53). Kills NOGENOBS.
 row('NOGEN-O', () => {
     const r = createRegistry(), s = r.signal(0), x = r.signal(0); let k, m = 'none';
     const h = r.effect(() => { r.onCleanup(() => { x.set(1); }); });
     r.effect(() => { if (x() === 1) r.dispose(k); });
-    k = r.computed(() => { r.dispose(h); s(); try { r.snapshot(); m = 'snap ok'; } catch (e) { m = 'snap THROW ' + em(e).slice(43); } return 1; });
+    k = r.computed(() => { r.dispose(h); s(); try { r.reset(); m = 'reset ok'; } catch (e) { m = 'reset: ' + (/\(untrack\)/.test(e.message) ? 'no observer' : 'observer LEFT'); } return 1; });
     k();
     const st = r.stats();
     return m + ' links ' + st.activeLinks + ' live ' + st.activeNodes;

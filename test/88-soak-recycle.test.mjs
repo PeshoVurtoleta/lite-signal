@@ -269,7 +269,7 @@ describe('KERNEL: stale-handle facts on live Signal.js', () => {
 const SRC = readFileSync(fileURLToPath(SIG_URL), 'utf8');
 const count = (s, a) => s.split(a).length - 1;
 const ANCHORS = {
-    setgen: ['        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n', '        read.set = (value) => {\n            /* MUT */\n'],
+    setgen: ['        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n', '        read.set = (value) => {\n            const birthGen = node.gen; /* MUT: also blinds the re-checks after equals (#80 L-21) */\n'],
     readgen: ['        if (this[NODE_GEN] !== node.gen) return undefined;   // stale handle: slot recycled (ABA guard, matches read())\n', ''],
     // 1.6.2: the guard lets one stale handle through, that of a dying node whose teardown an overflow cut short
     dispgen: ['        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;\n', ''],

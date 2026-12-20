@@ -200,7 +200,7 @@ describe('LANE: OWNER lane rows (live; the lane is unrostered, imported directly
     // Row 2: ASSERTIONS 2. Fails if the mutant is not applied (0 failing worlds), if OW heads or appears in any world's
     // fails, if a head is not O1e / O4, or if the unmutated tree kernel fails a world (the control: not vacuously green).
     it('a dropped cleanup heads O1e/O4 via the sentinel, not OW (cleanup mutant: no OW breach)', () => {
-        const ANCHOR = 'if (existing === undefined) currentOwner.cleanupFn = fn;';
+        const ANCHOR = 'if (existing === undefined) o.cleanupFn = fn;';
         const src = readFileSync(new URL('../Signal.js', import.meta.url), 'utf8');
         assert.equal(src.split(ANCHOR).length - 1, 1, 'cleanup anchor must match exactly once');
         const tmp = mkdtempSync(join(tmpdir(), 'h1b-mut-'));
