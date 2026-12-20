@@ -60,7 +60,17 @@ Known residual for the zero-GC claim (LEDGER #34, open): on pointer-compressed V
 
 ## Version notes
 
-- **1.6.1** (current): engine fixes, no new API. An owner effect runs before its queued nested
+- **1.6.2** (current): disposal redesigned plus nine small fixes; no export, type or signature
+  change. CHECK FIRST: `onCleanup(x)` throws `TypeError` when `x` is not a function; a node is dead
+  in its own cleanup (its handle reads `undefined`, `set()` does nothing). A disposal runs to its
+  end and throws its errors at the end (one as it is, several as one `AggregateError`; a stack
+  overflow inside the disposal is the exception); one that never settles throws `CycleError` after
+  about 500000 new nodes. Speed, one run on one machine, against 1.6.1: disposing a deep effect
+  tree 16 % faster, nested owner re-runs 5 % faster, creating and disposing an effect 11 % slower
+  (about 4.4 ns), writes 2 to 3 % slower (under 0.2 ns), a write through a computed to an effect
+  2 % slower (under 1 ns). Engine sha256/8 3c4f590e (9e0e6d9b + version banner). See CHANGELOG
+  `[1.6.2]`.
+- **1.6.1**: engine fixes, no new API. An owner effect runs before its queued nested
   effects; a top-level disposal runs as a batch, so writes made by its cleanups or listeners no
   longer re-run the node it disposes; an effect created during a disposal keeps its subscriptions;
   a clean write no longer throws an earlier flush's error; `dispose()` throws `CycleError` instead
@@ -86,8 +96,8 @@ Known residual for the zero-GC claim (LEDGER #34, open): on pointer-compressed V
   --test test/32-perf-gate.test.mjs`) runs it for real and is appended to
   `test:all`; the file guards on `--expose-gc` AND `--max-semi-space-size=4`,
   emitting ONE loud named skip otherwise, so plain `npm test` stays green. `node:test`'s absolute leaf tally is
-  node-version-sensitive. Measured on 2026-12-19 on the 1.6.1 tree before its version bump (commit 6ef5d13, `Signal.js` 28c9a628), node v26.8.2, darwin arm64: `npm test` =
-  5432 tests / 5416 pass / 0 fail / 16 skip; `test:gc` = 5505 tests / 5502 pass / 0 fail /
+  node-version-sensitive. Measured on 2026-12-20 on the 1.6.2 tree before its version bump (commit 02d72c5, `Signal.js` 9e0e6d9b), node v26.8.2, darwin arm64: `npm test` =
+  5655 tests / 5639 pass / 0 fail / 16 skip; `test:gc` = 5728 tests / 5725 pass / 0 fail /
   3 skip. CI skips more rows: some need gitignored local files or node v26.8.2. Thresholds are
   lite-perf-gate defaults, untouched. devDeps: perf-gate ^1.4.2, devtools ^1.3.1,
   gc-profiler ^1.16.0. See CHANGELOG `[1.5.2]`.

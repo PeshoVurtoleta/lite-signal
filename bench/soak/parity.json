@@ -1,6 +1,6 @@
 {
   "files": {
-    "Signal.js": "9e0e6d9b24fe42cc5da935c4887b8871e4965afa4f79cf636bfbc1e43ab19e7b",
+    "Signal.js": "3c4f590e2aa59aa378571d7aaa6f2d2f4b6221c97a6bc28ab1ea278b24056b64",
     "Watch.js": "e0cf8a8d6166debd685500cb7de0489fe0aebfaa22263bf240787f795a991509",
     "bench/soak/kinds.mjs": "d2aeeb73e5962873dd9d41f9891c76b4221125c42a965e4c0aadaefc9cc97411",
     "bench/soak/model.mjs": "84535c0345733e4f09e3390a14bf5191d854cf7f9cb544cad1d7a3e53c31568c",

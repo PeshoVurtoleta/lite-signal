@@ -854,7 +854,8 @@ detaches it. In the ownership fuzz, mask the pool counters of stats() before cou
 
 Written 2026-12-20 from the hand-backs of `.handoff/dispose-redesign/` (PROPOSAL), `.handoff/b1-port/`, `.handoff/redesign-tests/`,
 `.handoff/small-fixes-landing/` and `.handoff/timing-162/`. Builds are named by commit and `Signal.js` sha256/8: 636fa1c9 is 1.6.1 (9f0344f),
-4f6a61f2 is the redesign (b093e92), 9e0e6d9b is the redesign plus the nine small fixes (0d3222f). Closed by this cycle: #143 (its guard is
+4f6a61f2 is the redesign (b093e92), 9e0e6d9b is the redesign plus the nine small fixes (0d3222f); the 1.6.2 release commit changes only the version line
+of `Signal.js` (3c4f590e). Closed by this cycle: #143 (its guard is
 replaced), #155, #156, #80 (all L rows), #49, #50, #53, #94, #154; #56 is replaced by ruling R-1; #157 is the candidate that landed;
 #131, #151, #64 and #77 are amended in place. Tests, speed and the soak lane are REPORTED here with their run counts; nothing here gates.
 

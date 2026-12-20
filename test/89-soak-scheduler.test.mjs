@@ -165,8 +165,9 @@ const load = async (text, id) => {
 // 1.6.1 banner re-pin (release): 28c9a628 -> 636fa1c9 (Signal.js line 2 v1.6.0 -> v1.6.1, same byte length); thunkgen b0a267d9 -> 4f54903e (same cut)
 // 1.6.2 dispose redesign re-pin (rulings R-1 .. R-8): 636fa1c9 -> 4f6a61f2; thunkgen 4f54903e -> 30f39f87 (same cut, the ANCHOR line unchanged, == test/45 T-SC-thunkgen)
 // 1.6.2 small fixes re-pin: 4f6a61f2 -> 9e0e6d9b; thunkgen 30f39f87 -> 359890cb (same cut)
-describe('KERNEL: dead scheduled thunk on the frozen tree (9e0e6d9b)', () => {
-    it('frozen tree sha256/8 is 9e0e6d9b', () => assert.equal(sha8(SRC), '9e0e6d9b'));
+// 1.6.2 banner re-pin (release): 9e0e6d9b -> 3c4f590e (Signal.js line 2 v1.6.1 -> v1.6.2, same byte length); thunkgen 359890cb -> b7fc1955 (same cut)
+describe('KERNEL: dead scheduled thunk on the frozen tree (3c4f590e)', () => {
+    it('frozen tree sha256/8 is 3c4f590e', () => assert.equal(sha8(SRC), '3c4f590e'));
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivers no body, successor B runs its own', async () => {
             const K = await load(SRC, 'ctl-' + phase);
@@ -194,9 +195,9 @@ const ANCHOR = '                    if (node.gen === gen && (node.flags & 2 /* F
 const REPL = '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n';
 
 describe('MUTANT: thunkgen (drop `node.gen === gen && `) is caught by the stale-thunk shape', () => {
-    it('anchor occurs exactly once; mutant sha256/8 is 359890cb', () => {
+    it('anchor occurs exactly once; mutant sha256/8 is b7fc1955', () => {
         assert.equal(count(SRC, ANCHOR), 1);
-        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '359890cb');
+        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), 'b7fc1955');
     });
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivery runs successor B body (A->B+1, B->0)', async () => {

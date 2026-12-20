@@ -4,14 +4,15 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.2] -- 2026-12-20
 
 1.6.2 redesigns how a node is disposed and adds nine small fixes. No export, type or signature changes. A disposal now
 always finishes, a node is dead from the moment its disposal starts, and a disposal that never settles stops with an
 error instead of hanging. Some changes can break working code: read "Check in your own code" first.
 
-The engine is `Signal.js` 9e0e6d9b (the redesign alone is 4f6a61f2, commit b093e92; the nine fixes are commit 0d3222f).
-Both are measured against the released 1.6.1 (`Signal.js` 636fa1c9).
+The engine is `Signal.js` 9e0e6d9b (the redesign alone is 4f6a61f2, commit b093e92; the nine fixes are commit 0d3222f),
+shipped with the new version line as 3c4f590e. 9e0e6d9b and 4f6a61f2 are measured against the released 1.6.1 (`Signal.js`
+636fa1c9). `Watch.js` is unchanged.
 
 ### Check in your own code
 
@@ -164,6 +165,19 @@ in brackets the 95 % interval over the 11 rows of one comparison.
 - **Sizes (REPORTED, untimed, v26.8.2).** `flushEffects` 440 -> 448 B (cap 460); `read.set` 267 -> 304 B,
   `rerunCleanupComputed` 207 -> 215 B, `onCleanup` 91 -> 92 B (limit 100).
 
+### Changed -- release: version banner, pins and the nightly branch
+
+- **The shipped engine.** The shipped 1.6.2 `Signal.js` is 9e0e6d9b (sha256/8) with only line 2 changed
+  (` * @zakkster/lite-signal v1.6.1` -> `v1.6.2`, same byte length 262348 B). New sha256/8 3c4f590e
+  (full 3c4f590e2aa59aa378571d7aaa6f2d2f4b6221c97a6bc28ab1ea278b24056b64). The line is a comment outside every function
+  body. The figures in this entry were taken on the builds they name, not on 3c4f590e.
+- **Re-pinned to 3c4f590e.** `bench/soak/parity.json`, `bench/soak/calibration/soak-calibration.json` (untimed
+  `--import-throughput` recut: deterministic counts unchanged, throughput carried over), `test/45` `ROWS_BASE8` + 23 kernel
+  shas, `test/89` frozen-tree + thunkgen sha, `test/100` A0 kernel comment.
+- **Nightly branch (the rule of the 2026-12-19 ruling).** The three schedule-keyed checkouts of `soak-nightly.yml` now use
+  `ref: ${{ github.event_name == 'schedule' && '1.6.3-dev' || '' }}`; `test/47` `NIGHTLY_BRANCH` '1.6.3-dev', `NIGHTLY_CEIL`
+  [1, 6, 3]. Push triggers: soak-nightly.yml [1.6.2-dev, 1.6.3-dev]; ci.yml [main, 1.6.2-dev, 1.6.3-dev].
+
 ### Tests and pins
 
 - **New and rewritten.** `test/148` (129 tests: rules, errors, injected throws at 8 sites, stack overflow sweeps),
@@ -182,7 +196,8 @@ in brackets the 95 % interval over the 11 rows of one comparison.
 - **Error text in `test/147` and `test/148`.** A disposal that recurses until the stack overflows can throw an
   `AggregateError` nested hundreds to thousands of levels deep, and the test helper that prints it could overflow too.
   This failed one row of `test/147` once, in a later gate. The helper now stops after 100 levels, with a test of its own.
-  The engine did not change.
+  The engine did not change. Gate with that fix (02d72c5, node v26.8.2): `npm test` 5655 tests, 0 fail, 16 skipped;
+  `npm run test:gc` 5728 tests, 0 fail, 3 skipped.
 
 ## [1.6.1] -- 2026-12-19
 

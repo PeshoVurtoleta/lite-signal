@@ -524,7 +524,8 @@ async function loadMutant(name) {
     const n = LIVE_SRC.split(from).length - 1;
     assert.equal(n, 1, name + ': patch site must match exactly once, got ' + n);
     const src = LIVE_SRC.replace(from, () => to);
-    // A0 kernels re-cut on Signal.js 9e0e6d9b (1.6.2 small fixes) (== test/45 SNAP_ROWS shas, .handoff/small-fixes-landing/evidence/a0/head);
+    // A0 kernels re-cut on Signal.js 3c4f590e (1.6.2 banner re-pin: 9e0e6d9b -> 3c4f590e) (== test/45 SNAP_ROWS shas,
+    // .handoff/rel162/evidence/recut.log); the 9e0e6d9b cut (1.6.2 small fixes) is A0/kernels-9e0e6d9b/;
     // the 4f6a61f2 cut (1.6.2 dispose redesign) is A0/kernels-4f6a61f2/;
     // the 636fa1c9 cut (1.6.1 release) is A0/kernels-636fa1c9/; the older 1.6.1 cuts are A0/kernels-28c9a628/ (F-LATE-2), -226df6be/ (L-7),
     // -704723dc/ (F-ERR-1), -04a4fde3/ (F-LATE-1) and -cb17aa7c/ (F-GL-1, LEDGER #93); the 1ba7a831 cut (r1 var / FLAG re-pin, 1.6.1 B-P1,

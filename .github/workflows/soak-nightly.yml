@@ -4,11 +4,11 @@
 # GAPS lists P-TREE; the ptree probe fails closed (cannot decide -> the job is red).
 # teeth / teeth-long: every must-fail control must trip (soak:teeth exits 1 on any MISS).
 # Dispatch inputs reach the shell only through env:, never through an expression inside run:.
-# One file, byte-identical on main and 1.6.2-dev (D-AUD-6; retargeted from 1.6.1-dev by D-rel161-2): the schedule fires
-# only from main and checks out 1.6.2-dev; push (to 1.6.1-dev or 1.6.2-dev, D-rel161-2) / dispatch use the event's commit,
-# so dispatch with ref 1.6.2-dev (a dispatch on main runs main's tree, not 1.6.2-dev). On a scheduled run the workflow
-# sync step after each checkout fails when main's copy (the run's workflow sha) and the checked-out 1.6.2-dev file
-# differ; on push / dispatch both sides are the event's commit (a no-op). The ref retires again at /release 1.6.2.
+# One file, byte-identical on main and 1.6.3-dev (D-AUD-6; retargeted from 1.6.2-dev at 1.6.2 by the rule of D-rel161-2):
+# the schedule fires only from main and checks out 1.6.3-dev; push (to 1.6.2-dev or 1.6.3-dev) / dispatch use the event's
+# commit, so dispatch with ref 1.6.3-dev (a dispatch on main runs main's tree, not 1.6.3-dev). On a scheduled run the
+# workflow sync step after each checkout fails when main's copy (the run's workflow sha) and the checked-out 1.6.3-dev file
+# differ; on push / dispatch both sides are the event's commit (a no-op). The ref retires again at /release 1.6.3.
 
 name: soak-nightly
 
@@ -31,8 +31,8 @@ on:
         default: ''
   push:
     branches:
-      - 1.6.1-dev
       - 1.6.2-dev
+      - 1.6.3-dev
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event_name == 'schedule' && '1.6.2-dev' || '' }}
+          ref: ${{ github.event_name == 'schedule' && '1.6.3-dev' || '' }}
       - name: workflow sync
         run: git diff --exit-code "$GITHUB_WORKFLOW_SHA" HEAD -- .github/workflows/soak-nightly.yml
       - name: setup node
@@ -116,7 +116,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event_name == 'schedule' && '1.6.2-dev' || '' }}
+          ref: ${{ github.event_name == 'schedule' && '1.6.3-dev' || '' }}
       - name: workflow sync
         run: git diff --exit-code "$GITHUB_WORKFLOW_SHA" HEAD -- .github/workflows/soak-nightly.yml
       - name: setup node
@@ -150,7 +150,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event_name == 'schedule' && '1.6.2-dev' || '' }}
+          ref: ${{ github.event_name == 'schedule' && '1.6.3-dev' || '' }}
       - name: workflow sync
         run: git diff --exit-code "$GITHUB_WORKFLOW_SHA" HEAD -- .github/workflows/soak-nightly.yml
       - name: setup node
