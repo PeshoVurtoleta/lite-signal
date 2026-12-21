@@ -1716,8 +1716,8 @@ export function createRegistry(config) {
     function cascadeLoop(node, g) {
         let child, errs = null;
         while (node.gen === g && (child = node.firstOwned) !== null) {
-            try { errs = teardown(child, errs); } catch (e) {
-                // Overflow at teardown's entry: the child is still live and attached; stop, the next run disposes it.
+            try { if (mutationHook === null && lifecycleCount === 0 && dyingHead === null && child.firstOwned === null && child.cleanupFn === undefined && ((nodeSeq - tdSeq) | 0) <= 1000 && tryLeafDispose(child)) continue; errs = teardown(child, errs); } catch (e) {
+                // Overflow at teardown's / tryLeafDispose's entry: the child is still live and attached; stop, the next run disposes it.
                 if (errs === null) errs = [e]; else errs[errs.length] = e;
                 break;
             }
@@ -3194,7 +3194,7 @@ export function createRegistry(config) {
         }
         // Stale handle: nothing to do -- except on a node whose teardown a stack overflow cut short. With no
         // teardown open, disposeNode then resumes it.
-        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;
+        if (api[NODE_GEN] !== node.gen) { if (dyingHead !== null) disposeStale(node); return; }
         if (node.flags !== 0) {
             disposeGuarded(node);
         }
@@ -3209,14 +3209,108 @@ export function createRegistry(config) {
     // AFTER batch()'s closing flush (so a flush error rides in it, last). Set and cleared only by
     // reset() / resetRounds(); null outside a reset. Cold.
     var resetFail = null;
+    /**
+     * rungc-163 / rungc-split: the leaf test + the teardown of a LEAF, out of line (> 460 B: never inlined). The callers test hooks /
+     * queue / pin / owned / cleanup first (no mutation / lifecycle hook, no stranded teardown, no child, no cleanup); the helper tests
+     * the shape itself: no subscriber, at most 2 dep links, not running or dying, no runWithOwner scope open. false = not a leaf,
+     * nothing written. No user code can run, so enterDeath + the detach + the dep loop + the epilogue collapse to straight-line writes
+     * with the same end state (one gen step of +2 = enterDeath's + the epilogue's; dyingCount and disposeDepth net 0, not touched). No
+     * loop and no call: a stack overflow can land only at the entry, before the first write. No td* writes: the top-level caller
+     * (disposeGuarded, no teardown open) ends the operation with tdFresh = tdOpen; in cascadeLoop the cascade's teardown is open
+     * (x <= 1000, nothing is stripped). 1.6.2's prologue writes are dead under Q2R. Read order: d2 before d is unlinked, d2's sub
+     * neighbours after (an adjacent sub of the same source is rewritten by d's unlink).
+     * @private
+     */
+    function tryLeafDispose(node) {
+        if (!(scopeDepth === 0 && node.headSub === null && (node.flags & 264 /* FLAG_COMPUTING | FLAG_DYING */) === 0 && (node.headDep === node.tailDep || node.headDep.nextDep === node.tailDep))) return false;
+        const f = node.flags;
+        if (currentObserver === node) currentObserver = null;
+        if (currentOwner === node) currentOwner = null;
+        if (node === flushCur) flushCur = null;
+        const o = node.owner;
+        if (o !== null) {
+            if (node.prevOwned !== null) node.prevOwned.nextOwned = node.nextOwned; else o.firstOwned = node.nextOwned;
+            if (node.nextOwned !== null) node.nextOwned.prevOwned = node.prevOwned;
+            node.prevOwned = null;
+            node.nextOwned = null;
+        }
+        const d = node.headDep;
+        if (d !== null) {
+            const d2 = d.nextDep;
+            const src = d.source, pS = d.prevSub, nS = d.nextSub;
+            node.headDep = null;
+            node.tailDep = null;
+            if (pS !== null) pS.nextSub = nS; else src.headSub = nS;
+            if (nS !== null) nS.prevSub = pS; else src.tailSub = pS;
+            d.source = null;
+            d.target = null;
+            d.nextDep = null;
+            d.prevSub = null;
+            d.nextSub = null;
+            d.nextFree = freeLinkHead;
+            freeLinkHead = d;
+            activeLinks = (activeLinks - 1) | 0;
+            if (d2 !== null) {
+                const src2 = d2.source, pS2 = d2.prevSub, nS2 = d2.nextSub;
+                if (pS2 !== null) pS2.nextSub = nS2; else src2.headSub = nS2;
+                if (nS2 !== null) nS2.prevSub = pS2; else src2.tailSub = pS2;
+                d2.prevDep = null;
+                d2.source = null;
+                d2.target = null;
+                d2.nextDep = null;
+                d2.prevSub = null;
+                d2.nextSub = null;
+                d2.nextFree = freeLinkHead;
+                freeLinkHead = d2;
+                activeLinks = (activeLinks - 1) | 0;
+            }
+        }
+        node.computeFn = undefined;
+        node.cleanupFn = undefined;
+        node.scheduler = undefined;
+        node.schedulerThunk = undefined;
+        node.value = undefined;
+        node.equals = undefined;
+        node.tailSub = null;
+        node.owner = null;
+        node.revertEpoch = 0;
+        node.preBatchValue = undefined;
+        node.preBatchVersion = 0;
+        node.preBatchEvals = 0;
+        node.nextMark = null;
+        node.flags = 0;
+        node.gen = (node.gen + 2) | 0;   // enterDeath's step + the epilogue's
+        node.nextFree = freeNodeHead;
+        freeNodeHead = node;
+        activeNodes = (activeNodes - 1) | 0;
+        if ((f & 32) !== 0) statSignals--;
+        else if ((f & 1) !== 0) statComputeds--;
+        else statEffects--;
+        statTotalDisposals++;
+        return true;
+    }
+    /** rungc-split (s'): dispose(api) on a stale handle while a teardown a stack overflow cut short exists (cold): resume it with no
+     * teardown open (51f142ea's guard, unchanged). @private */
+    function disposeStale(node) {
+        if (node.flags === 256 /* FLAG_DYING */ && tdWalks === 0) disposeGuarded(node);
+    }
     function disposeGuarded(node) {
         // F-LATE-1 (LEDGER #132): a public dispose at depth 0 outside a flush runs as a batch (epoch
-        // bump, depth 1) and flushes once the node is fully disposed, so a cleanup write only queues;
+        // bump, depth 1), unless the no-callback block below takes it, and flushes once the node is fully disposed, so a cleanup write only queues;
         // an entry queued before the disposal is then skipped (flags 0, F21). Inside batch() or a flush the
         // enclosing bracket flushes. Error policy = batch(): a closing-flush error replaces one in flight.
         if (batchDepth !== 0 || isFlushing) {
             disposeDepth++;
             try { disposeNode(node); } finally { disposeDepth--; }
+            return;
+        }
+        // rungc-163: no hook, no lifecycle hook, no stranded teardown, an empty queue, no pin, no child and no cleanup -> the disposal
+        // runs no user code and the closing flush would do nothing but end the operation (tdFresh = tdOpen): skip the bracket.
+        // A leaf (no subscriber, at most 2 deps, not running, no scope open) goes out of line with no loop and no call (tryLeafDispose; only with no teardown open, Q2R).
+        if (mutationHook === null && lifecycleCount === 0 && dyingHead === null && activeQueueLen === 0 && pinnedHead === null && node.firstOwned === null && node.cleanupFn === undefined) {
+            if (tdWalks === 0 && tryLeafDispose(node)) { tdFresh = tdOpen; return; }
+            disposeDepth++;
+            try { disposeNode(node); } finally { disposeDepth--; tdFresh = tdOpen; }
             return;
         }
         batchEpoch = (batchEpoch + 1) | 0;

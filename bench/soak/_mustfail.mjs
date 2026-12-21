@@ -462,9 +462,9 @@ const OW_COV_ENV = Object.freeze({ SOAK_LANES: 'OWNER', SOAK_MUSTFAIL: 'cov-off:
 const A_RC_SETGEN = '        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n';
 // :2019 sharedSignalPeek's stale-handle guard (O10: moves only a stale SIGNAL handle's peek).
 const A_RC_READGEN = '        if (this[NODE_GEN] !== node.gen) return undefined;   // stale handle: slot recycled (ABA guard, matches read())\n';
-// the registry dispose(api) gen guard inside `function dispose(api)` (O9). 1.6.2: one exception was added, a dying node whose
-// teardown an overflow cut short; a stale handle of a recycled (live) slot still returns here.
-const A_RC_DISPGEN = '        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;\n';
+// the registry dispose(api) gen guard inside `function dispose(api)` (O9). A stale handle returns here; when a teardown an overflow
+// cut short is open (dyingHead set) it first calls disposeStale (rungc-split; 1.6.2 had the exception inline in this line).
+const A_RC_DISPGEN = '        if (api[NODE_GEN] !== node.gen) { if (dyingHead !== null) disposeStale(node); return; }\n';
 // :1998 sharedUpdate's stale-handle gen guard (b136 LEDGER #51; O9 via lanes/recycle.mjs rsupd: fn must not be called).
 // T-RC-updgen swaps it for the HEAD aa154b6 line (b137 B0 FACTS 3a), so that row's kernel IS `git show HEAD:Signal.js`.
 const A_RC_UPDGEN = '    function sharedUpdate(fn) { const node = this[NODE_PTR]; if (this[NODE_GEN] !== node.gen) return undefined; return this.set(fn(node.value)); }\n';

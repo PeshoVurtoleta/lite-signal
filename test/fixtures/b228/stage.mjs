@@ -35,7 +35,8 @@ const L = {
     // Each control DROPS one statement of the coded build and puts a hit counter (globalThis.__B230.hit.NAME) in its place, so a
     // row can assert the dropped statement was reached (a plant with no reach row is void).
     // enterDeath's flushCur null (H3 R0c; disposeNode's before 1.6.2)
-    CTLR0c: (t) => rep1(t, "if (node === flushCur) flushCur = null;", "if (node === flushCur) " + HIT("CTLR0c"), "CTLR0c flushCur null"),
+    // rungc-163: tryLeafDispose repeats the line (51f142ea: leafDispose and leafDisposeChild); enterDeath's copy is the one with the R0c comment (an engine without them: the bare line, once)
+    CTLR0c: (t) => { const a = "if (node === flushCur) flushCur = null;", k = t.split(a).length === 2 ? "" : "   // R0c"; return rep1(t, a + k, "if (node === flushCur) " + HIT("CTLR0c") + k, "CTLR0c flushCur null"); },
     // severStale's gen-moved release (H1 R7a)
     CTLR7: (t) => rep1(t, "} else unpinOwn(node);   // R7a (F-b224-1)", "} else { " + HIT("CTLR7") + " }   // R7a (F-b224-1)", "CTLR7 H1 unpinOwn"),
     // rerunCleanupEffect's catch armDepth-- (H9)

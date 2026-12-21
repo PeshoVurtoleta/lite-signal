@@ -470,7 +470,9 @@ const CYCLE_TEXT = "CycleError: dispose did not settle (a cleanup or listener ke
 // The engine with the limit of a disposal (R-7) lowered from 500,000 to 5,000 new nodes.
 async function lowLimitEngine() {
     const src = readFileSync(new URL(ENGINE_URL), "utf8"), charge = "tdBudget = 500000 + nodePool.length;";
-    assert.equal(src.split(charge).length, 4, "the limit is charged at three places");
+    // 3 charge sites (disposeNode, cascadeOwned, resetRounds); 51f142ea's leafDispose prologue was a 4th (tryLeafDispose has none)
+    const sites = /\bfunction leafDispose\(/.test(src) ? 4 : 3;
+    assert.equal(src.split(charge).length, sites + 1, "the limit is charged at " + sites + " places");
     const dir = mkdtempSync(join(tmpdir(), "lite110-"));
     try {
         writeFileSync(join(dir, "package.json"), '{"type":"module"}');

@@ -18,7 +18,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { K, KP, TEXT, ENGINE_PATH, PLANT_SITES, PTR, OVERFLOW, arm, disarm, live, plant, tr } from "./fixtures/dispose/kit.mjs";
+import { K, KP, TEXT, ENGINE_PATH, PLANT_SITES, ROW_SITES, PTR, OVERFLOW, arm, disarm, live, plant, tr } from "./fixtures/dispose/kit.mjs";
 import { MODES, build, verdict } from "./fixtures/dispose/overflow.mjs";
 
 const row = (name, want, program) =>
@@ -1661,7 +1661,8 @@ describe("stack overflow: in a user callback, and planted at one call of the wal
         let n = 0;
         const e = r.effect(() => {
             s();
-            if (n++ === 0) r.effect(() => {});
+            // rungc-163: an own cleanup keeps the child off the leaf path (tryLeafDispose), so the cascade still enters teardown
+            if (n++ === 0) r.effect(() => { r.onCleanup(() => {}); });
         });
         const q = plant("teardown", 0, () => tr(() => s.set(1)), true).join();
         const b = tr(() => s.set(2));
@@ -1818,7 +1819,8 @@ describe("static", () => {
 // Every planted site, every pass, every way into a disposal: one overflow anywhere in the walk leaves a tree that a later dispose() / reset() finishes,
 // with every cleanup run exactly once (the plants hit engine code, never the entry of a user cleanup, so none may be lost).
 describe("overflow injection: one planted overflow at each pass of each site", () => {
-    for (const site of PLANT_SITES)
+    // rungc-163: build() installs onGraphMutation, so the leaf sites are never reached here, nor is disposeStale (ROW_SITES); their rows are below
+    for (const site of PLANT_SITES.filter((s) => !ROW_SITES.includes(s)))
         it(site + ": every cell ends clean", () => {
             let cells = 0;
             const bad = [];
@@ -1842,6 +1844,72 @@ describe("overflow injection: one planted overflow at each pass of each site", (
                 }
             assert.deepEqual(bad, []);
             assert.ok(cells > 0, "the site was never reached");
+        });
+});
+
+// rungc-163: the overflow sites of the leaf paths, with no mutation hook (build() above installs one, so the leaf bodies never run there).
+// S1 / S2: a planted RangeError in tryLeafDispose right after its shape test (kit ROW_SITES leafTop: the call from disposeGuarded, tdWalks 0;
+// leafChild: the call from cascadeLoop, inside the walk). S4 disposeStale's entry (L6b). S3 rung A's disposeNode call (the same site
+// name as 1.6.2's bracket call, so it is pinned by state, not by name): the plant at enterDeath, the first call of that disposal.
+// Teeth: S2 fails on the prototype .handoff/speed-163/rung/stage/9eCC (the leaf body called outside cascadeLoop's try: the RangeError
+// escapes raw and c1 is lost); S3 fails with rung A's `disposeDepth--` dropped (snapshot refuses: "dispose in progress").
+describe("rungc-163 leaf paths: a planted overflow at S1 / S2 / S3 / S4", () => {
+    row("of-leafTop (S1, tryLeafDispose from disposeGuarded): RangeError before any write; the node stays live, attached and reactive; a later dispose finishes",
+        [OVERFLOW, 1, "3/2", "3/2", "ok", 2, "ok", "2/0", 2], () => {
+            const r = KP.createRegistry(), a = r.signal(0), b = r.signal(0);
+            let runs = 0;
+            const e = r.effect(() => { runs++; a(); b(); });
+            const before = live(r);
+            const [q, hits] = plant("leafTop", 0, () => tr(() => r.dispose(e)));
+            const mid = live(r), snap = tr(() => { r.snapshot(); });
+            a.set(1);
+            const after = runs;
+            const q2 = tr(() => r.dispose(e));
+            a.set(2);
+            return [q, hits, before, mid, snap, after, q2, live(r), runs];
+        });
+    row("of-leafChild (S2, tryLeafDispose from cascadeLoop): the RangeError joins the cascade's errors after c1, in throw order; the leaf child stays live and attached",
+        ["THROW AGG[c1,Maximum call stack size exceeded]+cause", 1, "k0,c0", "4/2", "ok", "k0,c0,k0", "ok", "k0,c0,k0", "2/0"], () => {
+            const r = KP.createRegistry(), q = r.signal(0), s = r.signal(0), l = [];
+            const P = r.effect(() => {
+                const v = q();
+                r.effect(() => { s(); l.push("k" + v); });   // a leaf child (1 dep, no cleanup): disposed second (the cascade takes the newest first)
+                r.effect(() => { r.onCleanup(() => { throw new Error("c1"); }); l.push("c" + v); });   // teardown path, throws c1 first
+            });
+            const [res, hits] = plant("leafChild", 0, () => tr(() => q.set(1)));
+            const a = l.join(), m = live(r), snap = tr(() => { r.snapshot(); });
+            s.set(1);   // the leaf child survived the overflow: it reacts once
+            const b = l.join();
+            const d = tr(() => r.dispose(P));
+            s.set(2);
+            return [res, hits, a, m, snap, b, d, l.join(), live(r)];
+        });
+    row("of-disposeStale (S4): RangeError at disposeStale's entry before any write; the node stays stranded dying; a later dispose finishes it",
+        [[OVERFLOW, 1, 0, "2/1"], [OVERFLOW, 1, 0, "2/1", UNSETTLED], ["ok", 1, "1/0", "ok"]], () => {
+            const r = KP.createRegistry(), a = r.signal(0);
+            let cl = 0;
+            const E = r.effect(() => { a(); r.onCleanup(() => { cl++; }); });
+            const [q1, h1] = plant("runDyingCleanup", 0, () => tr(() => r.dispose(E)));   // E stranded dying: dyingHead !== null, E's gen moved
+            const s1 = [q1, h1, cl, live(r)];
+            const [q2, h2] = plant("disposeStale", 0, () => tr(() => r.dispose(E)));   // the stale handle: dispose -> disposeStale
+            const s2 = [q2, h2, cl, live(r), tr(() => { r.snapshot(); })];
+            const q3 = tr(() => r.dispose(E));   // no plant: disposeStale resumes the cut teardown
+            return [s1, s2, [q3, cl, live(r), tr(() => { r.snapshot(); })]];
+        });
+    row("of-rungA (S3): disposeDepth restored after the throw (snapshot works), the signal live and attached; a later dispose finishes",
+        [OVERFLOW, 1, "3/2", "3/2", "ok", 3, "ok", "2/1", 4], () => {
+            const r = KP.createRegistry(), a = r.signal(0), c = r.signal(0);
+            let runs = 0;
+            r.effect(() => { runs++; a(); c(); });   // a subscribed signal, no hook, no queue, no pin -> disposeGuarded's rung A
+            const before = live(r);
+            const [q, hits] = plant("enterDeath", 0, () => tr(() => r.dispose(a)));
+            const mid = live(r), snap = tr(() => { r.snapshot(); });
+            a.set(1);
+            c.set(1);
+            const after = runs;
+            const q2 = tr(() => r.dispose(a));
+            c.set(2);
+            return [q, hits, before, mid, snap, after, q2, live(r), runs];
         });
 });
 

@@ -271,8 +271,8 @@ const count = (s, a) => s.split(a).length - 1;
 const ANCHORS = {
     setgen: ['        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n', '        read.set = (value) => {\n            const birthGen = node.gen; /* MUT: also blinds the re-checks after equals (#80 L-21) */\n'],
     readgen: ['        if (this[NODE_GEN] !== node.gen) return undefined;   // stale handle: slot recycled (ABA guard, matches read())\n', ''],
-    // 1.6.2: the guard lets one stale handle through, that of a dying node whose teardown an overflow cut short
-    dispgen: ['        if (api[NODE_GEN] !== node.gen && (dyingHead === null || node.flags !== 256 /* FLAG_DYING */ || tdWalks !== 0)) return;\n', ''],
+    // rungc-split: a stale handle returns; only with a teardown cut short (dyingHead set) it first calls disposeStale (1.6.2's exception)
+    dispgen: ['        if (api[NODE_GEN] !== node.gen) { if (dyingHead !== null) disposeStale(node); return; }\n', ''],
 };
 let mutSeq = 0;
 const buildMutant = async (id) => {

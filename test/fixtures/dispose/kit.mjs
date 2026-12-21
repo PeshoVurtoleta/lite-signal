@@ -4,7 +4,11 @@
  *   K    the engine file as it is. LS_ENGINE=<absolute Signal.js> (Watch.js beside it) runs both files on another build: an older engine
  *        or a mutant. The override is printed, and only then may a staged edit miss its anchor (an old engine has no such text).
  *   low  the same text with the R-7 limit 500000 lowered to 5000 (LOW_LIMIT): limit rows end in milliseconds.
- *   KP   the same text with a RangeError planted at the entry of seven teardown functions and at teardown's main loop (PLANT_SITES);
+ *   KP   the same text with a RangeError planted at the entry of seven teardown functions, at teardown's main loop, at disposeStale's
+ *        entry, and in tryLeafDispose right after its shape test (a leaf only, nothing written yet): site leafTop when no teardown is
+ *        open (tdWalks 0: the call from disposeGuarded), leafChild inside a walk (the call from cascadeLoop). On 51f142ea (LS_ENGINE) the
+ *        two leaf sites are the entries of leafDispose / leafDisposeChild. PLANT_SITES lists them all; ROW_SITES (the leaf sites, reached
+ *        only with no mutation hook, and disposeStale, reached only by a stale handle while a cut teardown waits) have rows of their own.
  *        plant(site, k, fn) arms the k-th pass. This is where a real stack overflow lands.
  * Anchors ignore whitespace, so a re-indented engine still matches; every one must be found the exact number of times, or the load fails.
  */
@@ -41,8 +45,10 @@ function staged(text, what, from, to, n) {
 // ---- the limit ------------------------------------------------------------------------------------------------------------------------------
 export const REAL_LIMIT = 500000, LOW_LIMIT = 5000;
 export const CHARGE = "tdBudget = 500000 + nodePool.length;", SECOND_STEP = "tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)";
+// CHARGE sites: disposeNode, cascadeOwned, resetRounds (3). 51f142ea's leafDispose prologue was a 4th (LS_ENGINE on it: 4); tryLeafDispose has none
+export const CHARGES = /\bfunction leafDispose\(/.test(TEXT) ? 4 : 3;
 export function lowered(text) {
-    const a = staged(text, "limit", CHARGE, "tdBudget = 5000 + nodePool.length;", 3);
+    const a = staged(text, "limit", CHARGE, "tdBudget = 5000 + nodePool.length;", CHARGES);
     return a === null ? text : staged(a, "second step", SECOND_STEP, "tdBudget + 5000 - ((nodeSeq - tdSeq) | 0)", 2) ?? a;
 }
 
@@ -55,9 +61,16 @@ const PLANTS = {
     teardown: "function teardown(n, errs) {",
     cascadeOwned: "function cascadeOwned(node) {",
     finishDying: "function finishDying(errs) {",
-    walkLoop: "for (;;) { if (n.flags !== 256"
+    walkLoop: "for (;;) { if (n.flags !== 256",
+    disposeStale: "function disposeStale(node) {"
 };
-export const PLANT_SITES = Object.keys(PLANTS);
+// the leaf sites: tryLeafDispose (one body for both callers) after its shape test, the caller told apart by tdWalks; 51f142ea: two entries
+const T_LEAF = /\bfunction tryLeafDispose\(/.test(TEXT), LEAF_HOOK = "(node.headDep === node.tailDep || node.headDep.nextDep === node.tailDep))) return false;";
+const OLD_LEAF = { leafTop: "function leafDispose(node) {", leafChild: "function leafDisposeChild(node) {" };
+// the leaf sites run only when no mutation hook is set (overflow.mjs's build() sets one), disposeStale only for a stale handle while a cut
+// teardown waits: test/148 has own rows for them
+export const ROW_SITES = ["leafTop", "leafChild", "disposeStale"];
+export const PLANT_SITES = [...Object.keys(PLANTS), ...Object.keys(OLD_LEAF)];
 const FI = globalThis.__lsPlant = { site: "", left: 0, all: false, hits: 0, missing: [] };
 FI.at = (site) => {
     if (FI.site !== site || (FI.left-- !== 0 && !FI.all)) return;
@@ -70,10 +83,17 @@ for (const [site, from] of Object.entries(PLANTS)) {
     const t = staged(planted, "plant " + site, from, from.slice(0, brace) + ' globalThis.__lsPlant.at("' + site + '");' + from.slice(brace), 1);
     if (t === null) FI.missing.push(site); else planted = t;
 }
+if (T_LEAF) {
+    const t = staged(planted, "plant leafTop / leafChild", LEAF_HOOK, LEAF_HOOK + ' globalThis.__lsPlant.at(tdWalks === 0 ? "leafTop" : "leafChild");', 1);
+    if (t === null) FI.missing.push("leafTop", "leafChild"); else planted = t;
+} else for (const [site, from] of Object.entries(OLD_LEAF)) {
+    const t = staged(planted, "plant " + site, from, from + ' globalThis.__lsPlant.at("' + site + '");', 1);
+    if (t === null) FI.missing.push(site); else planted = t;
+}
 export const KP = await load(planted);
 export function arm(site, k, all = false) {
     Object.assign(FI, { site: "", left: k, all, hits: 0 });   // first: a refused plant must not leave the hits of the row before
-    assert.ok(site in PLANTS && !FI.missing.includes(site), "site " + site + " is not planted in this engine");
+    assert.ok(PLANT_SITES.includes(site) && !FI.missing.includes(site), "site " + site + " is not planted in this engine");
     FI.site = site;
 }
 export const disarm = () => { FI.site = ""; return FI.hits; };

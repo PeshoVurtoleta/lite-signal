@@ -26,18 +26,21 @@ const REMAP = [
 const PIN = "                    pinnedHead = n;\n                } else if (sp) {\n", SPIN = "                    scopePinHead = n;\n                } else {\n";
 const COND = "                if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n                    n.nextFree = pinnedHead;";
 const LOOP = "        while (node.gen === g && (child = node.firstOwned) !== null) {\n            try { errs = teardown(";
-const D3 = (a, b) => {
+// rungc-163: the try now chooses tryLeafDispose or teardown; a child disposed after the gen moved counts on either path
+const LOOP2 = "        while (node.gen === g && (child = node.firstOwned) !== null) {\n            try { if (mutationHook === null";
+const D3 = (a, b, s) => {
   if (a.startsWith("            pinnedHead = node;\n        } else if (")) return [PIN, PIN.replace("pinnedHead = n;", "pinnedHead = n; __ps.pins++; __pinLen++; __hw();")];
   if (a.startsWith("            scopePinHead = node;\n        } else {")) return [SPIN, SPIN.replace("scopePinHead = n;", "scopePinHead = n; __ps.pins++; __ps.spins++; __spLen++; __hw();")];
   if (a.startsWith("        if ((f & 8 /* FLAG_COMPUTING */) !== 0) {\n            node.nextFree = pinnedHead;")) {
     const c = b.slice(b.indexOf("!== 0") + 5, b.indexOf(") {\n")).replace("__immArm(node)", "__immArm(n)");
     return [COND, COND.replace("!== 0) {", "!== 0" + c + ") {")];
   }
+  if (a.includes("(child = node.firstOwned) !== null) {") && s.includes(LOOP2)) return [LOOP2, LOOP2.replace("try { if (", "try { if (node.gen !== g) __ps.r1aDo++; if (")];
   if (a.includes("(child = node.firstOwned) !== null) {")) return [LOOP, LOOP.replace("errs = teardown(", "errs = (node.gen !== g && __ps.r1aDo++, teardown)(")];
   return null;
 };
 function rep(s, a, b, want = 1) {
-  if (s.includes("function teardown(") && want === 1) { const r = D3(a, b); if (r !== null) { a = r[0]; b = r[1]; } }
+  if (s.includes("function teardown(") && want === 1) { const r = D3(a, b, s); if (r !== null) { a = r[0]; b = r[1]; } }
   let n = s.split(a).length - 1;
   if (n !== want) {
     let a2 = a, b2 = b;
@@ -169,7 +172,8 @@ const CTL = {
   CTLSRUN: (t) => rep(t, "        if (n === null) return;\n        if (p === null) scopePinHead = n.nextFree;",
     "        if (n === null) {   // CTLS-RUN control\n            " + HIT("CTLSRUN") + ";\n            let q = null, m = pinnedHead;\n            while (m !== null && m !== node) { q = m; m = m.nextFree; }\n            if (m === null) return;\n            if (q === null) pinnedHead = m.nextFree; else q.nextFree = m.nextFree;\n            m.nextFree = freeNodeHead; freeNodeHead = m;\n            return;\n        }\n        if (p === null) scopePinHead = n.nextFree;"),
   // enterDeath's (1.6.1: disposeNode's) flushCur null dropped (R0c) / severStale's gen-moved release dropped (R7a): the stage.mjs controls, here under the oracles
-  CTLR0c: (t) => rep(t, "if (node === flushCur) flushCur = null;", "if (node === flushCur) " + HIT("CTLR0c") + ";"),
+  // rungc-163: tryLeafDispose repeats the line (51f142ea: leafDispose and leafDisposeChild); enterDeath's copy is the one with the R0c comment (older engines: the bare line, once)
+  CTLR0c: (t) => { const a = "if (node === flushCur) flushCur = null;", k = t.split(a).length === 2 ? "" : "   // R0c"; return rep(t, a + k, "if (node === flushCur) " + HIT("CTLR0c") + ";" + k); },
   CTLR7: (t) => rep(t, "} else unpinOwn(node);   // R7a (F-b224-1)", "} else { " + HIT("CTLR7") + "; }   // R7a (F-b224-1)"),
   // a node can be disposed again while it is dying, as on 1.6.1, and nothing notices that the inner call finished it: the handle still fits (no gen
   // bump at entry), disposeNode walks a dying node, and the outer walk does not ask whether its node is still dying. No one and no two

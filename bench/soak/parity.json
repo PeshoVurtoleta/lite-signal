@@ -1,6 +1,6 @@
 {
   "files": {
-    "Signal.js": "3c4f590e2aa59aa378571d7aaa6f2d2f4b6221c97a6bc28ab1ea278b24056b64",
+    "Signal.js": "2e533b81871c358f4c999c7e609349262aeeed403267fce5801cf55db66a265b",
     "Watch.js": "e0cf8a8d6166debd685500cb7de0489fe0aebfaa22263bf240787f795a991509",
     "bench/soak/kinds.mjs": "d2aeeb73e5962873dd9d41f9891c76b4221125c42a965e4c0aadaefc9cc97411",
     "bench/soak/model.mjs": "84535c0345733e4f09e3390a14bf5191d854cf7f9cb544cad1d7a3e53c31568c",
@@ -45,7 +45,7 @@
     "bench/soak/rss.mjs": "ab94430051442307de48b327ce25ad955cfb35fb9721e93c171f36bac2cf2e67",
     "bench/soak/latency.mjs": "1a37b7aed5f1bd8ea8aba9f4698272a2a46ea01b781082b0a3d867ff99dac8f1",
     "bench/soak/anatomy.mjs": "5a3e2020e551f1502bd520dbb80b8224c615365ed45899cbcdf46ac2b868c17e",
-    "harness/visit-anchors.mjs": "2129089923aad5f7e38abdc53d9377757b3d231316b170e6f841e66a9ccd4d9c",
+    "harness/visit-anchors.mjs": "88e002532e99f5a1ac0931807a0ad3bcdfd58389965db12ed0f36813792b7a02",
     "bench/soak/report-html.mjs": "a58c79a8c80d20f8a119910518d8820e6bbda50e6ea165357f1484618b830654",
     "bench/soak/baseline.mjs": "ab03666f2f59ee0f8e7acad3fc5eeafab304ae52cf73610dc83d4c93c51dec04",
     "bench/soak/lanes/hook.mjs": "9108a30a1a5a17fdecec2ad221d886a6c2540f29dc6fdf476c7ec9fcdc8cb5f3",

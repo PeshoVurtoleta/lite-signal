@@ -25,7 +25,7 @@
 export const NAMES = Object.freeze([
     "cursorHit",      // 0  read fast path: cursor reused the existing link (x4 sites)
     "linkAlloc",      // 1  link actually WIRED (past allocateLink's abort + same-pass dedup)
-    "linkFree",       // 2  a dep link returned to the pool: freeLink entry (sever) + teardown's dep-link loop (1.6.2: freeLink's steps inline)
+    "linkFree",       // 2  a dep link returned to the pool: freeLink entry (sever) + teardown's dep-link loop (1.6.2: freeLink's steps inline) + tryLeafDispose's inline frees (1.6.3)
     "markStamp",      // 3  markDownstream stamped a node's markEpoch (first visit this write)
     "markEdge",       // 4  markDownstream walked one subscriber edge
     "scHit",          // 5  refreshComputed CLEAN SHORT-CIRCUIT hit (the 1.5.0 markEpoch gate)
@@ -86,6 +86,17 @@ export const EDITS = Object.freeze([
     // While no cleanup throws, linkFree equals 1.6.1's; after a throw it can differ (1.6.1 disposed in another order and left nodes live).
     [`const src = d.source, nx = d.nextDep, pS = d.prevSub, nS = d.nextSub;`,
         `${bump(I.linkFree)}const src = d.source, nx = d.nextDep, pS = d.prevSub, nS = d.nextSub;`, 1],
+    // 1.6.3 (leaf dispose): tryLeafDispose returns a leaf's one or two dep links to the pool inline, without teardown,
+    // so each inline free counts linkFree like the teardown dep-loop entry above (ruling Q-B4-1 (a)); with both counted,
+    // --verify reproduces 3c4f590e's linkFree column exactly. The `d` row is anchored on its LINE START (a leading
+    // \n, then exactly 12 spaces): teardown's dep loop holds the same statement at 20 spaces, and the bare
+    // 12-space text is a substring of that line (2x). The leading \n also matches a CRLF source, so this row adds
+    // no CRLF drift line (test/54 pins linkAlloc as the only one). Both rows are 1x: an engine without
+    // tryLeafDispose (3c4f590e) finds them 0x and instrument() refuses with two drift lines.
+    [`\n            d.nextFree = freeLinkHead;`,
+        `\n            ${bump(I.linkFree)}d.nextFree = freeLinkHead;`, 1],
+    [`                d2.nextFree = freeLinkHead;`,
+        `                ${bump(I.linkFree)}d2.nextFree = freeLinkHead;`, 1],
     [`                if (t.markEpoch !== gv) {`,
         `                ${bump(I.markEdge)}if (t.markEpoch !== gv) { ${bump(I.markStamp)}`, 2],   // F-b33-1: markDownstream + its markDownstreamInEval twin
     [`if (node.evalVersion !== 0 && ((node.markEpoch - node.evalVersion) | 0) <= 0) {`,

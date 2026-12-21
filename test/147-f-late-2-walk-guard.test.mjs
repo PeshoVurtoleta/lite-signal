@@ -17,7 +17,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
+import { CHARGES, CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
 const LOW_TEXT = lowered(TEXT), LOW = await load(LOW_TEXT);
 const CHECK_CHILD = "((tdBudget - x) | 0) < 0) { mute = c;", CHECK_TOP = "((tdBudget - x) | 0) < 0) mute = n;";
@@ -1568,7 +1568,7 @@ if (!OVERRIDE) {
         ["no limit for a node disposed directly", (t) => rep(t, CHECK_TOP, "false) mute = n;"), ["budget-sum-flush"]],
         [
             "pool length not in the budget",
-            (t) => rep(t, "tdBudget = 5000 + nodePool.length;", "tdBudget = 5000;", 3),
+            (t) => rep(t, "tdBudget = 5000 + nodePool.length;", "tdBudget = 5000;", CHARGES),   // every charge site (3; 4 on 51f142ea with leafDispose's prologue)
             ["program one_for_one", "edge: B new nodes pass"]
         ],
         ["one off", (t) => rep(t, CHECK_CHILD, "((tdBudget - x) | 0) <= 0) { mute = c;"), ["edge: B new nodes pass", "program dispose"]],
@@ -1600,8 +1600,9 @@ if (!OVERRIDE) {
         ["op 4 and onDisconnect silent at the first step", (t) => nth(t, NOT_SILENT, "mute === null", 1, 2), ["limit-events-paired"]],
         ["op 2 never silent", (t) => nth(t, NOT_SILENT, "true", 0, 2), ["limit-op2-hook"]],
         ["op 4 and onDisconnect never silent", (t) => nth(t, NOT_SILENT, "true", 1, 2), ["limit-second-step-mutes", "program ondisconnect_adds"]],
-        ["no new budget after a flush", (t) => rep(t, "tdFresh = tdOpen;", ""), ["limit-next-op-recharged"]],
-        ["a flush inside an open operation renews the budget", (t) => rep(t, "tdFresh = tdOpen;", "tdFresh = 0;"), ["budget-other-flush-inside"]],
+        // rungc-163: disposeGuarded's leaf return (after tryLeafDispose) and rung A's finally also write tdFresh = tdOpen; these two mutants keep to the flush's line
+        ["no new budget after a flush", (t) => rep(t, "tdFresh = tdOpen;   // the operation is over", "// the operation is over"), ["limit-next-op-recharged"]],
+        ["a flush inside an open operation renews the budget", (t) => rep(t, "tdFresh = tdOpen;   // the operation is over", "tdFresh = 0;   // the operation is over"), ["budget-other-flush-inside"]],
         [
             "a budget per registry",
             (t) =>
