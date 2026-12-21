@@ -16,6 +16,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
 const LOW_TEXT = lowered(TEXT), LOW = await load(LOW_TEXT);
@@ -908,11 +909,42 @@ for (const [name, [cap, n, res, left]] of Object.entries(PROGRAMS))
     row("program " + name, [n, res, left, "healthy", "ok", "0/0"], (K) => runProgram(K, name, cap));
 
 // ways around the limit (probe net.mjs): recursion through a re-run, a scope, a root, reset(), other owners, an op-2 hook. The count depends on the
-// stack depth, so only the end is pinned. Known and left out: a NEW registry per cleanup (K-1) and a recursion through a flush (K-2).
+// stack depth, so only the end is pinned, as the README reset contract: the first reset() ends in one of three ways (AFTER), and a second one
+// returns with nothing live. A red around row prints the first reset()'s error class and message, so a CI repeat classifies itself
+// (CI 50670672009: 17/0 after one reset(), unexplained). Known and left out: a NEW registry per cleanup (K-1) and a recursion through a flush (K-2).
 const two = (r, f) => {
     for (let i = 0; i < 2; i++)
         r.effect(() => { r.onCleanup(f); });
 };
+// the README reset contract ("### reset / destroy"): the first reset() returns, or throws anything but the KEPT AggregateError, with nothing
+// live; or throws the KEPT AggregateError with survivors live. Either way a second reset() returns with nothing live. "no progress" is red.
+const KEPT = "[lite-signal] reset: cleanups kept creating nodes (";
+const AFTER = [
+    ["ok", "0/0", "ok", "0/0"],
+    ["threw", "0/0", "ok", "0/0"],
+    ["kept", "survivors", "ok", "0/0"]
+];
+const fitsAfter = (g) => AFTER.some((w) => isDeepStrictEqual(g, w));
+let said = ""; // the first reset()'s outcome, as text, of the last settle()
+const errText = (e) => {
+    try {
+        if (e === null || typeof e !== "object") return typeof e + " " + String(e);
+        return (e.constructor && e.constructor.name || "?") + ": " + String(e.message).slice(0, 200) + (e.errors ? " | " + em(e).slice(0, 300) : "");
+    } catch { return "unprintable"; }
+};
+// reset() twice: [first end, live after it ("survivors" only after KEPT), the second reset(), live after it]
+function settle(r) {
+    let e1, threw = false;
+    try { r.reset(); } catch (e) { threw = true; e1 = e; }
+    const l1 = live(r);
+    const first = !threw ? "ok" : e1 instanceof AggregateError && typeof e1.message === "string" && e1.message.startsWith(KEPT) ? "kept" : "threw";
+    const shape = first === "kept" && l1 !== "0/0" ? "survivors" : l1;
+    said = (threw ? errText(e1) : "returned") + "; live after it " + l1;
+    const r2 = tr(() => r.reset());
+    return [first, shape, r2, live(r)];
+}
+const says = (got) => "got " + JSON.stringify(got) + "; the README reset contract allows \"ends\" + one of " + JSON.stringify(AFTER) + "; the first reset(): " + said;
+const AROUND_END = "the README reset contract"; // a marker, not a tuple: fits() checks the row against AFTER
 const AROUND = {
     rerun_pull: (r, go) => {
         const f = () => {
@@ -964,15 +996,14 @@ const AROUND = {
     }
 };
 for (const [name, make] of Object.entries(AROUND))
-    row("around " + name, ["ends", "0/0"], (K) => {
+    row("around " + name, AROUND_END, (K) => {
         const r = grow(K);
         let n = 0;
         const f = make(r, () => ++n < 300000), e = r.effect(() => { r.onCleanup(f); });
         tr(() => r.dispose(e));
-        tr(() => r.reset());
-        return [n < 300000 ? "ends" : "CAP", live(r)];
+        return [n < 300000 ? "ends" : "CAP", ...settle(r)];
     });
-row("around op2_hook", ["ends", "0/0"], (K) => {
+row("around op2_hook", AROUND_END, (K) => {
     const r = grow(K);
     let n = 0;
     const e = r.effect(() => {});
@@ -983,8 +1014,50 @@ row("around op2_hook", ["ends", "0/0"], (K) => {
             );
     });
     tr(() => r.dispose(e));
-    tr(() => r.reset());
-    return [n < 300000 ? "ends" : "CAP", live(r)];
+    return [n < 300000 ? "ends" : "CAP", ...settle(r)];
+});
+// settle() itself, on ends the engine reaches every time
+row("settle: reset() returns", ["ok", "0/0", "ok", "0/0", "returned; live after it 0/0"], (K) => {
+    const r = grow(K), s = r.signal(0), c = r.computed(() => s() + 1);
+    r.effect(() => { s(); c(); });
+    return [...settle(r), said];
+});
+row("settle: a cleanup throws", ["threw", "0/0", "ok", "0/0", "Error: x; live after it 0/0"], (K) => {
+    const r = grow(K);
+    r.effect(() => { r.onCleanup(() => { throw new Error("x"); }); });
+    return [...settle(r), said];
+});
+// each cleanup adds one root effect while left > 0, so rounds of reset() keep creating nodes: past maxFlushPasses = 3 counted rounds the first
+// reset() throws KEPT with survivors; the second one finds left spent and returns. A round may also tear down a node born in it, so N = 5 is
+// measured, not counted: the smallest N that ends so (N = 0..4 return, fix147 probe-settle.txt)
+const keptProgram = (K) => {
+    const r = K.createRegistry({ onCapacityExceeded: "grow", maxNodes: 1024, maxLinks: 4096, maxFlushPasses: 3 });
+    let left = 5;
+    const spawn = () => { r.effect(() => { r.onCleanup(() => { if (left-- > 0) spawn(); }); }); };
+    spawn();
+    return r;
+};
+row("settle: cleanups kept creating nodes", ["kept", "survivors", "ok", "0/0",
+    "AggregateError: [lite-signal] reset: cleanups kept creating nodes (1 still live after 3 counted rounds, maxFlushPasses) | AGG[]; live after it 1/0"
+], (K) => [...settle(keptProgram(K)), said]);
+row("settle: a red around row prints the first reset()'s error", [
+    "got [\"ends\",\"kept\",\"survivors\",\"ok\",\"0/0\"]; the README reset contract allows \"ends\" + one of " +
+        "[[\"ok\",\"0/0\",\"ok\",\"0/0\"],[\"threw\",\"0/0\",\"ok\",\"0/0\"],[\"kept\",\"survivors\",\"ok\",\"0/0\"]]; the first reset(): " +
+        "AggregateError: [lite-signal] reset: cleanups kept creating nodes (1 still live after 3 counted rounds, maxFlushPasses) | AGG[]; live after it 1/0"
+], (K) => [says(["ends", ...settle(keptProgram(K))])]);
+// a throw that is not KEPT keeps its live count (reset() inside a batch: the graph is not settled, both resets throw)
+row("settle: a throw that is not KEPT keeps its live count", [
+    "threw",
+    "2/1",
+    "THROW [lite-signal] reset: graph not settled",
+    "2/1",
+    "Error: [lite-signal] reset: graph not settled (batch in progress); live after it 2/1"
+], (K) => {
+    const r = grow(K), s = r.signal(0);
+    r.effect(() => { s(); });
+    let got;
+    r.batch(() => { got = settle(r); });
+    return [...got, said];
 });
 
 // ---- the exact edge, and the limit as shipped ------------------------------------------------------------------------------------------------
@@ -1403,11 +1476,15 @@ const wrapRun = async (text, seq) => {
 
 // ---- the tests --------------------------------------------------------------------------------------------------------------------------------
 const run = (name, K) => { try { return ROWS.get(name).program(K); } catch (e) { return ["ROW THREW " + em(e)]; } };
+const fits = (entry, got) => entry.want === AROUND_END ? got[0] === "ends" && fitsAfter(got.slice(1)) : isDeepStrictEqual(got, entry.want);
+// the assertion of a row: a red around row says what the first reset() did
+const check = (name, got) => {
+    const w = ROWS.get(name).want;
+    if (w === AROUND_END) assert.ok(fits(ROWS.get(name), got), says(got));
+    else assert.deepEqual(got, w);
+};
 function same(name, K) {
-    try {
-        assert.deepEqual(run(name, K), ROWS.get(name).want);
-        return true;
-    } catch { return false; }
+    try { return fits(ROWS.get(name), run(name, K)); } catch { return false; }
 }
 // the "around" rows throw errors nested as deep as the stack allows, and tr() turns them into text
 it("the text of an error: exact up to EM_DEPTH nested lists, cut below, no overflow", () => {
@@ -1426,7 +1503,36 @@ it("the text of an error: exact up to EM_DEPTH nested lists, cut below, no overf
 });
 describe("the limit of a disposal that never settles (R-2, R-7)", () => {
     for (const [name, { want, program, M }] of ROWS)
-        it(name, () => { assert.deepEqual(program(M), want); });
+        it(name, () => check(name, program(M)));
+});
+it("a red around row fails with the first reset()'s error in its message", () => {
+    const got = ["CAP", ...settle(keptProgram(LOW))];   // red on purpose
+    let caught = null;
+    try { check("around rerun_pull", got); } catch (e) { caught = e; }
+    assert.ok(caught !== null, "check() did not throw");
+    assert.equal(caught.message,
+        "got [\"CAP\",\"kept\",\"survivors\",\"ok\",\"0/0\"]; the README reset contract allows \"ends\" + one of " +
+        "[[\"ok\",\"0/0\",\"ok\",\"0/0\"],[\"threw\",\"0/0\",\"ok\",\"0/0\"],[\"kept\",\"survivors\",\"ok\",\"0/0\"]]; the first reset(): " +
+        "AggregateError: [lite-signal] reset: cleanups kept creating nodes (1 still live after 3 counted rounds, maxFlushPasses) | AGG[]; live after it 1/0");
+});
+// T6: the oracle of AFTER
+it("the README reset contract: three ends, and no one-column change of them fits", () => {
+    assert.deepEqual(AFTER, [
+        ["ok", "0/0", "ok", "0/0"],
+        ["threw", "0/0", "ok", "0/0"],
+        ["kept", "survivors", "ok", "0/0"]
+    ]);
+    const vals = [["ok", "threw", "kept"], ["0/0", "17/0", "survivors"], ["ok", "THROW x"], ["0/0", "17/0"]];
+    const fit = [];
+    for (const w of AFTER)
+        for (let i = 0; i < 4; i++)
+            for (const v of vals[i]) {
+                if (v === w[i]) continue;
+                const g = w.slice();
+                g[i] = v;
+                if (fitsAfter(g)) fit.push(g.join());
+            }
+    assert.deepEqual(fit, ["threw,0/0,ok,0/0", "ok,0/0,ok,0/0"]);
 });
 if (!OVERRIDE) {
     describe("nodeSeq wraps inside the window", () => {
@@ -1513,6 +1619,19 @@ if (!OVERRIDE) {
             "a trip per node instead of one error",
             (t) => rep(t, "if (errs[errs.length - 1] instanceof WalkCycleError) return errs;", ""),
             ["limit-trip"]
+        ],
+        // reset()'s bound: the first reset() returns with survivors live
+        ["reset's bound returns without its error", (t) => rep(t, "if (resetFail !== null) {", "if ((resetFail = null) !== null) {"), ["settle: cleanups kept creating nodes"]],
+        // the counted rounds outlive the call: the second reset() throws at once, nodes stay live
+        [
+            "the bound of reset() does not restart with each call",
+            (t) =>
+                rep(
+                    rep(t, "let counted = 0;", ""),
+                    "var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;",
+                    "var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0; var counted = 0;"
+                ),
+            ["settle: cleanups kept creating nodes"]
         ]
     ];
     describe("mutants of the limit: each is killed by every row it names", () => {
