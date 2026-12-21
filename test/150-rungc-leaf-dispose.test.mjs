@@ -22,7 +22,8 @@
  *   - A3 only: the R-7 limit 500000 lowered to 5000 (LOW_LIMIT) at every charge site (`tdBudget = 500000 + nodePool.length;`:
  *     3 sites in 3c4f590e and in the engine, 4 on 51f142ea with leafDispose's prologue) and the 2 second-step sites; each count is
  *     asserted per build.
- * A6 GC runs in a child of this file (self-spawn, --max-old-space-size pinned, timeout + SIGKILL).
+ * A6 GC runs in a child of this file (self-spawn, --max-old-space-size pinned, timeout + SIGKILL). A6 pins the steady-state net
+ * |eng - before| <= 0.05 B/op (RULINGS-b5 Q-B5-1); the slope net is REPORTED only.
  * Expected arm counts (leafChild for x <= 1000, teardown for x = 1001) come from condC's `((nodeSeq - tdSeq) | 0) <= 1000`
  * term in the SPEC (H1): x = the nodes created since cascadeOwned opened the teardown, here exactly the n computeds the cleanup makes.
  * A row titled "kills M-..." is red on that mutant (rungc-split fuzz/mutants-t.json, or the deletion the title names; b3 B2 report); the other rows are
@@ -96,7 +97,12 @@ if (process.argv[2] === "__a6child") {
         await tick();
         const m = xs.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
         for (let q = 0; q < m; q++) { sx += xs[q]; sy += ys[q]; sxx += xs[q] * xs[q]; sxy += xs[q] * ys[q]; }
-        return { slope: (m * sxy - sx * sy) / (m * sxx - sx * sx), scav: scav - sc0, maxMajor: majors - mj0 };
+        // steady state (Q-B5-1): mean of the two middle values of the sorted per-window deltas of windows 3..10, per cycle
+        const ds = []; for (let q = 3; q <= 10 && q < m; q++) ds.push(ys[q] - ys[q - 1]);
+        if (ds.length !== 8) { console.error("test/150 child: steady needs 8 deltas (windows 3..10), got " + ds.length); process.exit(7); }
+        ds.sort((a, b) => a - b);
+        const h = ds.length >> 1, steady = (ds[h - 1] + ds[h]) / 2 / n;
+        return { slope: (m * sxy - sx * sy) / (m * sxx - sx * sx), steady, scav: scav - sc0, maxMajor: majors - mj0 };
     };
     for (const k of Object.keys(lanes)) lanes[k](20000);   // warm every lane
     const out = { base: await lane("base"), before: await lane("before"), eng: await lane("eng"), ctl: await lane("ctl") };
@@ -317,7 +323,7 @@ describe("[A4] a RangeError in tryLeafDispose (after its shape test) from cascad
 });
 
 // ---- A6: zero-GC leaf cycles, retention ---------------------------------------------------------------------------------------------------
-describe("[A6] leaf create + dispose cycles: net B/op vs 3c4f590e reported (bound held, Q6), 0 scavenges / 0 majors, nothing retained", () => {
+describe("[A6] leaf create + dispose cycles: steady-state net |eng - before| <= 0.05 B/op (Q-B5-1), slope net reported, 0 scavenges / 0 majors, nothing retained", () => {
     it("1000 cycles (2-dep effect + 1-dep computed): activeNodes / activeLinks delta 0, dyingCount 0, no pin; equal to 3c4f590e", () => {
         const o = diff(IB, IC, (M) => {
             const r = mk(M), s = r.signal(0), t = r.signal(1);
@@ -332,7 +338,7 @@ describe("[A6] leaf create + dispose cycles: net B/op vs 3c4f590e reported (boun
         assert.equal(o.c.dn, 0); assert.equal(o.c.dl, 0); assert.equal(o.c.dying, 0); assert.deepEqual(o.c.pinned, []);
         assert.equal(o.nc.leafTop, 2002, "every disposal took the leaf path");
     });
-    it("GC (child): 20000 cycles, 10 windows: net (eng - before) printed (bound held, Q6), plant (ctl - eng) >= 16 B/op, 0 scavenges, maxMajor 0; 1e6 cycles maxMajor 0", () => {
+    it("GC (child): 20000 cycles, 10 windows: steady-state net |eng - before| <= 0.05 B/op (Q-B5-1), slope net reported, plant (ctl - eng) >= 16 B/op, 0 scavenges, maxMajor 0; 1e6 cycles maxMajor 0", () => {
         const r = spawnSync(process.execPath, ["--expose-gc", "--single-threaded", "--min-semi-space-size=16", "--max-old-space-size=256", SELF, "__a6child",
             JSON.stringify({ cand: ENGINE_PATH, before: FIXTURE_PATH, cycles: 20000, windows: 10, long: 1000000 })],
             { encoding: "utf8", timeout: 180000, killSignal: "SIGKILL", env: { ...process.env, LS_ENGINE: "" } });
@@ -340,11 +346,14 @@ describe("[A6] leaf create + dispose cycles: net B/op vs 3c4f590e reported (boun
         assert.equal(r.signal, null, "child killed by signal " + r.signal);
         assert.equal(r.status, 0, "child exit " + r.status + ": " + r.stderr);
         const o = JSON.parse(r.stdout.trim().split("\n").pop());
-        const net = o.eng.slope - o.before.slope, plant = o.ctl.slope - o.eng.slope;
-        console.log("# REPORTED A6 B/op: base " + o.base.slope + " before " + o.before.slope + " eng " + o.eng.slope + " net " + net + " plant " + plant +
+        const net = o.eng.slope - o.before.slope, netSteady = o.eng.steady - o.before.steady, plant = o.ctl.slope - o.eng.slope;
+        console.log("# REPORTED A6 B/op: base " + o.base.slope + " before " + o.before.slope + " eng " + o.eng.slope + " net " + net + " steady before " + o.before.steady + " eng " + o.eng.steady + " netSteady " + netSteady + " plant " + plant +
             " scavenges " + o.before.scav + "/" + o.eng.scav + "/" + o.ctl.scav + " majors " + o.before.maxMajor + "/" + o.eng.maxMajor + "/" + o.ctl.maxMajor + " long majors " + o.long.majors);
         for (const k of ["before", "eng", "ctl"]) { assert.equal(o[k].maxMajor, 0, k + " majors"); assert.equal(o[k].scav, 0, k + " scavenges (window must fit the semi-space)"); }
-        // A6 net bound HELD (rungc-163 Q6): 1.6.2's extra ~0.12 B/op must be explained before a two-sided pin
+        // Q-B5-1: the pinned bound is the STEADY-STATE net (median-window B/op, eng - before) <= 0.05 B/op. The slope net stays REPORTED
+        // only: JIT tier-up lumps land inside single windows (see .handoff/rungc-163/b5/a6/A6-FINDING.md).
+        assert.ok(Number.isFinite(o.before.steady) && Number.isFinite(o.eng.steady), "steady must be a finite number (NaN arrives as JSON null)");
+        assert.ok(Math.abs(netSteady) <= 0.05, "Q-B5-1: steady-state net |eng - before| must be <= 0.05 B/op, got " + netSteady);
         assert.ok(plant >= 16, "the transient plant must read >= 16 B/op, got " + plant);
         assert.equal(o.long.majors, 0, "1e6 cycles: major GCs");
     });

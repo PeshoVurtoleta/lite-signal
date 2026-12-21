@@ -4,6 +4,83 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] -- 1.6.3
+
+1.6.3 makes disposing a plain leaf node faster. No export, type or signature changes, and no new option. Behaviour equals
+1.6.2 except one internal counter (below). The one cost: disposing children that have cleanups is about 2 % slower in the
+measurement below.
+
+The engine is `Signal.js` 2e533b81 (commit f864f19), measured against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1
+(636fa1c9).
+
+### Changed -- engine: leaf dispose fast path (rung C)
+
+- **What a leaf is.** A node with no subscriber and at most 2 dependencies, not running, with no cleanup and no children, disposed while no scope is open and no `onGraphMutation` or lifecycle hook is registered. A top-level dispose of a leaf, when the effect queue is empty, no disposed node is still pinned and no teardown is open or left cut short, no longer opens the batch bracket (no batch depth, no closing flush). A new cold helper, `tryLeafDispose`, tests the shape and frees the node and its links, or returns `false` having written nothing. When an owner re-runs, `cascadeLoop` calls the helper for its leaf children, inside the teardown that re-run opens; disposing the owner itself does not use it. A top-level disposal that meets the same no-callback conditions but is not a leaf (rung A) disposes without the bracket and without the closing flush; every other top-level disposal takes the 1.6.2 path. A stale handle disposed while a cut-short teardown exists goes through `disposeStale` (the 1.6.2 guard).
+- **The one difference: `batchEpoch`.** The leaf and rung-A paths do not add 1 to `batchEpoch` (LEDGER #163). `batchEpoch`
+  is an internal counter: it is not in `snapshot()` or `Signal.d.ts` (the only mention there is that `destroy()` resets it
+  to 1), and no public call returns it. It matters only for the wrap analysis in README "Counter widths": the counter moves
+  more slowly on programs that dispose many leaves. Every other top-level disposal, every top-level owner re-run that has children, and every top-level `batch()` bump it as before; nested ones never did. The
+  "runs as one batch, one flush after the node is gone" behaviour is unchanged: the new paths are taken only when the node
+  has no cleanup, child or hook, so no cleanup write can happen on them.
+- **Sizes (REPORTED, untimed, node v26.8.2).** `disposeGuarded` 279 B, `cascadeLoop` 158 B, inner `dispose` 91 B,
+  `disposeStale` 34 B, all under the 460 B cap. `tryLeafDispose` is 563 B with no loop and no call; it is cold and out of
+  line by design, so no tier inlines it (`test/118` pins its length). TurboFan inlines `disposeGuarded` and `cascadeLoop`;
+  Maglev no longer inlines `cascadeLoop` (95 -> 158 B, over Maglev's 100 B limit; LEDGER #163). Under TurboFan the exported
+  `dispose` wrapper loses 3 inline lines against 1.6.2 (`test/128` pins the exact loss; LEDGER #164).
+- **Oracle.** Differential fuzz, 200 seeds x 400 ops against 3c4f590e, with a white-box compare of every pooled slot:
+  equal (leaf 70938, child 532, rung A 37099 entries).
+
+### Speed
+
+REPORTED, one strict run, 2026-12-21 17:10:26Z to 17:38:03Z (1655 s), Apple M4 Pro (12 cores), node v26.8.2 (V8
+14.6.202.34-node.28). K = 24 interleaved rounds, 18 rows, 6 arms (636fa1c9, 3c4f590e, 2e533b81, an A/A copy of 2e533b81, a
+slow control, 39139b8f), Williams order, one process per cell. Host QUIET, load1 1.74 at the start and 1.83 at the end, AC
+power the whole window, no other busy `node` process (a Chrome renderer at about 23 % CPU at the start). Statistic: median
+of the per-round ratios, bootstrap interval 99.72 % (Bonferroni over 18 rows). Valid: 1 of 18 A/A pairs was off 1 (row
+FEW, reported INCONCLUSIVE); every slow control held. A measurement on one machine, not a guarantee. Ratio = 2e533b81 /
+the older build, below 1 is faster.
+
+| Row | vs 1.6.2 (3c4f590e) | vs 1.6.1 (636fa1c9) |
+|---|---|---|
+| KL1 | 0.6434 [0.6376, 0.6466] | 0.8071 [0.7986, 0.8216] |
+| KL1X (exported `dispose`) | 0.6488 [0.6410, 0.6564] | 0.7867 [0.7548, 0.7946] |
+| KL2X (exported `dispose`) | 0.6444 [0.6395, 0.6517] | 0.7190 [0.7106, 0.7357] |
+| N1 | 0.6375 [0.6312, 0.6451] | 0.8069 [0.7896, 0.8245] |
+| CD1 | 0.8374 [0.8107, 0.8460] | 0.9326 [0.9100, 0.9507] |
+| CD2 | 0.8060 [0.7975, 0.8143] | 0.8972 [0.8839, 0.9170] |
+| CD4 | 1.0017 [0.9931, 1.0140] (no change) | 1.0289 [1.0198, 1.0467] (slower) |
+| MANY | 0.9322 [0.9159, 0.9404] | 0.9343 [0.9209, 0.9545] |
+| CLEANUP | **1.0205 [1.0109, 1.0345] (slower)** | 1.0233 [0.9985, 1.0391] (inconclusive) |
+
+- **Leaf disposal.** The six KL rows and N1 take 0.64 to 0.68 of the 1.6.2 time (0 of 24 rounds above 1 on each) and 0.72
+  to 0.81 of the 1.6.1 time. The exported `dispose(h)` is as fast as the other KL rows (KL1X, KL2X above; the Q9 rule
+  for it, CI high below 1, passed).
+- **CLEANUP is slower.** Disposing children that have cleanups takes 2.05 % longer than on 1.6.2 (+0.939 ns on a base of
+  45.73 ns per unit; 21 of 24 rounds above 1). This is the accepted cost of the change (LEDGER #163). An earlier run of the
+  same code gave 1.0190 [1.0053, 1.0365].
+- **Against 1.6.1.** CD4 is 2.9 % slower (22 of 24 rounds above 1; 1.6.2 against 1.6.1 was already 1.0301 on this row).
+  SETCH 1.0207, BOXCH 1.0249 and PROP 1.0133 are also above 1 against 1.6.1; against 1.6.2 they show no change (0.9999,
+  1.0020, 0.9971).
+- **No change vs 1.6.2** on CD4, NESTED (1.0084), DEEP (0.9884), SETCH, BOXCH and PROP. FEW (0.9347) is INCONCLUSIVE
+  because its A/A control was off.
+- **Not measured.** Real applications, other CPUs, Linux, other Node versions, browsers.
+
+### Tests and pins
+
+- **New.** `test/150` (30 tests, leaf dispose rows against 3c4f590e) and `test/151` (19 tests, landing rows, including a
+  queue stranded by a flush `CycleError`).
+- **`test/150` A6 (leaf create + dispose cycles).** The allocation row pins the steady-state net: the median per-window
+  delta of windows 3 to 10 must satisfy |new - 1.6.2| <= 0.05 B/op (369.824 B/op on both builds in the probe in test/150's lane order; net -0.004 B/op with the lanes swapped). The slope
+  net is printed as REPORTED only: it read -0.119 B/op, which is JIT tier-up (Maglev / TurboFan compiles of the lane's
+  closures landing inside single windows), not an allocation difference (LEDGER #169).
+- **`test/151` [A13].** A `stats()` per-kind row after top-level disposals of an unobserved signal, a computed and an
+  effect, equal to 3c4f590e. It catches a wrong kind counter on the leaf path, which only the fuzz caught before (LEDGER
+  #170). A second row in the block pins the teardown descent of an owner dispose, which does not reach the leaf path.
+- **Re-pinned** to 2e533b81: `test/45`, `88`, `110`, `118`, `128`, `139`, `141`, `147`, `148`, `fixtures/dispose/kit.mjs`,
+  `fixtures/b228`, `bench/soak/_mustfail.mjs`, `bench/soak/parity.json`, the soak calibration (untimed import recut, no
+  count moved), `test/89`, `test/100`. `harness/visit-anchors.mjs` counts the two inline link frees (EDITS 15 -> 17), so
+  the visit-anatomy golden equals 3c4f590e.
+
 ## [1.6.2] -- 2026-12-20
 
 1.6.2 redesigns how a node is disposed and adds nine small fixes. No export, type or signature changes. A disposal now

@@ -7,6 +7,9 @@
  * A row titled "kills M-..." is red on that mutant (ids of .handoff/rungc-split/fuzz/mutants-t.json); other rows are regression pins.
  * Both texts get the same instrumentation: a peek installed after `const linkPool = [];` and an entry hook at runDyingCleanup.
  * A11's GC part runs in a child of this file (self-spawn with --expose-gc, SIGKILL timeout).
+ * A13 (burst 5): stats() kind counters after leaf disposals (kills X-KIND, tryLeafDispose `statSignals--` -> `statEffects--`);
+ * its second row pins teardown descent only (r.dispose(owner) runs teardown, not cascadeLoop / the leaf path; ruling Q-B5-3).
+ * Oracle: .handoff/rungc-163/b5/xkind/px.log and RULINGS-b5 Q-B5-2 (literals from the 3c4f590e run, not the engine).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -308,5 +311,43 @@ describe("[A12] M-QLEN: a queue stranded by a flush CycleError, then a top-level
         const b = await qlen(await mod("B")), c = await qlen(await mod("C"));
         assert.deepEqual([b.activeNodes, b.effects], [5, 2]);
         assert.deepEqual([c.activeNodes, c.effects], [5, 2]);
+    });
+});
+
+// ---- A13: X-KIND -- stats() kind counters after leaf disposals ----------------------------------------------------------------------------------
+// tuple = signals/computeds/effects/activeNodes/activeLinks (literals: .handoff/rungc-163/b5/xkind/px.log, identical on 3c4f590e and the engine)
+const kinds = (r) => { const s = r.stats(); return [s.signals, s.computeds, s.effects, s.activeNodes, s.activeLinks].join("/"); };
+function xkindTop(M) {
+    const r = M.createRegistry({ maxNodes: 64, maxLinks: 64 });
+    const a = r.signal(1), s = r.signal(0), c = r.computed(() => a() + 1), e = r.effect(() => { a(); });
+    c();
+    const out = [kinds(r)];
+    r.dispose(s); out.push(kinds(r));   // an unobserved signal is a leaf; signals are never owned, so only a top-level dispose reaches it
+    r.dispose(c); out.push(kinds(r));
+    r.dispose(e); out.push(kinds(r));
+    return out;
+}
+function xkindCascade(M) {
+    const r = M.createRegistry({ maxNodes: 64, maxLinks: 64 });
+    const a = r.signal(1);
+    const own = r.effect(() => { r.signal(0); const c = r.computed(() => a() + 1); c(); r.effect(() => { a(); }); });
+    const out = [kinds(r)];
+    r.dispose(own); out.push(kinds(r));
+    return out;
+}
+describe("[A13] X-KIND: stats() kind counters after leaf disposals, and a teardown-descent pin", () => {
+    it("kills X-KIND: top-level dispose of an unobserved signal, then a computed, then an effect: stats kinds 2/1/1/4/2 -> 1/1/1/3/2 -> 1/0/1/2/1 -> 1/0/0/1/0 (equal to 3c4f590e)", async () => {
+        const want = ["2/1/1/4/2", "1/1/1/3/2", "1/0/1/2/1", "1/0/0/1/0"];
+        const b = xkindTop(await mod("B")), c = xkindTop(await mod("C"));
+        assert.deepEqual(b, want, "reference literal (px.log, 3c4f590e)");
+        assert.deepEqual(c, want);
+        assert.deepEqual(c, b);
+    });
+    it("regression pin: owner dispose (computed + effect children torn down by teardown, not the leaf path; Q-B5-3): 2/1/2/5/3 -> 2/0/0/2/0 (equal to 3c4f590e)", async () => {
+        const want = ["2/1/2/5/3", "2/0/0/2/0"];
+        const b = xkindCascade(await mod("B")), c = xkindCascade(await mod("C"));
+        assert.deepEqual(b, want, "reference literal (px.log, 3c4f590e)");
+        assert.deepEqual(c, want);
+        assert.deepEqual(c, b);
     });
 });
