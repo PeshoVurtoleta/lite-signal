@@ -23,7 +23,12 @@
  *     3 sites in 3c4f590e and in the engine, 4 on 51f142ea with leafDispose's prologue) and the 2 second-step sites; each count is
  *     asserted per build.
  * A6 GC runs in a child of this file (self-spawn, --max-old-space-size pinned, timeout + SIGKILL). A6 pins the steady-state net
- * |eng - before| <= 0.05 B/op (RULINGS-b5 Q-B5-1); the slope net is REPORTED only.
+ * |eng - before| <= 0.05 B/op (RULINGS-b5 Q-B5-1); the slope net is REPORTED only. The child runs with
+ * --no-turbo-allocation-folding (ruling Q-A6N-1): TurboFan folds a cycle's allocations into larger chunks, the unused end of a
+ * 256 KB new-space page grows, and space_used_size counts it. That is page waste, not allocation; on Node 24 it moved the median of
+ * the 1.6.2 lane only, the lane alone on its module instance (eng shares its instance with ctl): net -0.184 with equal bytes per
+ * cycle. A second child on a planted engine (nominal 0.125 B/op) must read above the bound. Evidence: .handoff/a6-node24/A6-NODE24.md.
+ * LS_ENGINE = 51f142ea has no tryLeafDispose to plant, so the A6 must-fail control is red there by design.
  * Expected arm counts (leafChild for x <= 1000, teardown for x = 1001) come from condC's `((nodeSeq - tdSeq) | 0) <= 1000`
  * term in the SPEC (H1): x = the nodes created since cascadeOwned opened the teardown, here exactly the n computeds the cleanup makes.
  * A row titled "kills M-..." is red on that mutant (rungc-split fuzz/mutants-t.json, or the deletion the title names; b3 B2 report); the other rows are
@@ -57,6 +62,12 @@ const load = (text) => import("data:text/javascript;base64," +
     Buffer.from(rep(text, WATCH_LINE, "") + "\n// test/150 instance " + ++instance, "utf8").toString("base64"));
 const sha8 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 8);
 
+// the A6 must-fail plant (Q-A6N-1): every 512th tryLeafDispose entry stores one new 32 B object in module state; a cycle makes 2 leaf
+// disposals, so nominal 32 * 2 / 512 = 0.125 B/op. Applied in the child (A.plant), so no planted file is ever written.
+const plantA6 = (text) => rep(text, "function tryLeafDispose(node) {",
+    "function tryLeafDispose(node) { if ((A6PLT.n = (A6PLT.n + 1) & 0xFFFFFF) % 512 === 0) A6PLT.s = { a: A6PLT.n };") +
+    "\nconst A6PLT = { n: 0, s: null };";
+
 // ---- A6 child (self-spawn): GC slope + long-run majors ------------------------------------------------------------------------------------
 if (process.argv[2] === "__a6child") {
     const A = JSON.parse(process.argv[3]);
@@ -67,7 +78,8 @@ if (process.argv[2] === "__a6child") {
     const tick = () => new Promise((res) => setTimeout(res, 15));
     let majors = 0, scav = 0;
     new PerformanceObserver((l) => { for (const en of l.getEntries()) { if (en.detail && en.detail.kind === PC.NODE_PERFORMANCE_GC_MAJOR) majors++; else scav++; } }).observe({ entryTypes: ["gc"] });
-    const MC = await load(readFileSync(A.cand, "utf8")), MB = await load(readFileSync(A.before, "utf8"));
+    const CT = readFileSync(A.cand, "utf8");
+    const MC = await load(A.plant ? plantA6(CT) : CT), MB = await load(readFileSync(A.before, "utf8"));
     let SINK = null;   // module-scope store: the planted allocation survives escape analysis (transient: overwritten every cycle)
     // one cycle = a leaf effect (2 deps) created and disposed at top level, then a leaf computed (1 dep) read and disposed: the leaf path
     // on the engine, the 1.6.2 path on the before build. Creating the handles allocates on every build; the lanes are judged net of B.
@@ -323,7 +335,21 @@ describe("[A4] a RangeError in tryLeafDispose (after its shape test) from cascad
 });
 
 // ---- A6: zero-GC leaf cycles, retention ---------------------------------------------------------------------------------------------------
-describe("[A6] leaf create + dispose cycles: steady-state net |eng - before| <= 0.05 B/op (Q-B5-1), slope net reported, 0 scavenges / 0 majors, nothing retained", () => {
+const A6_BOUND = 0.05;   // B/op, two-sided, every Node (Q-B5-1; Q-A6N-1 adds the flag)
+// one A6 child: spawn, check how it ended, return its lanes. The GC row and its must-fail control share the flags and the arguments.
+function a6Child(plant, long) {
+    const r = spawnSync(process.execPath, ["--expose-gc", "--single-threaded", "--min-semi-space-size=16", "--max-old-space-size=256",
+        "--no-turbo-allocation-folding", SELF, "__a6child",
+        JSON.stringify({ cand: ENGINE_PATH, before: FIXTURE_PATH, cycles: 20000, windows: 10, long, plant })],
+        { encoding: "utf8", timeout: 180000, killSignal: "SIGKILL", env: { ...process.env, LS_ENGINE: "" } });
+    assert.equal(r.error, undefined, "child spawn error: " + (r.error && r.error.message));
+    assert.equal(r.signal, null, "child killed by signal " + r.signal);
+    assert.equal(r.status, 0, "child exit " + r.status + ": " + r.stderr);
+    const o = JSON.parse(r.stdout.trim().split("\n").pop());
+    o.netSteady = o.eng.steady - o.before.steady;   // the one net expression both rows read
+    return o;
+}
+describe("[A6] leaf cycles: steady net |eng - before| <= 0.05 B/op, allocation folding off (Q-B5-1, Q-A6N-1), nothing retained", () => {
     it("1000 cycles (2-dep effect + 1-dep computed): activeNodes / activeLinks delta 0, dyingCount 0, no pin; equal to 3c4f590e", () => {
         const o = diff(IB, IC, (M) => {
             const r = mk(M), s = r.signal(0), t = r.signal(1);
@@ -338,24 +364,31 @@ describe("[A6] leaf create + dispose cycles: steady-state net |eng - before| <= 
         assert.equal(o.c.dn, 0); assert.equal(o.c.dl, 0); assert.equal(o.c.dying, 0); assert.deepEqual(o.c.pinned, []);
         assert.equal(o.nc.leafTop, 2002, "every disposal took the leaf path");
     });
-    it("GC (child): 20000 cycles, 10 windows: steady-state net |eng - before| <= 0.05 B/op (Q-B5-1), slope net reported, plant (ctl - eng) >= 16 B/op, 0 scavenges, maxMajor 0; 1e6 cycles maxMajor 0", () => {
-        const r = spawnSync(process.execPath, ["--expose-gc", "--single-threaded", "--min-semi-space-size=16", "--max-old-space-size=256", SELF, "__a6child",
-            JSON.stringify({ cand: ENGINE_PATH, before: FIXTURE_PATH, cycles: 20000, windows: 10, long: 1000000 })],
-            { encoding: "utf8", timeout: 180000, killSignal: "SIGKILL", env: { ...process.env, LS_ENGINE: "" } });
-        assert.equal(r.error, undefined, "child spawn error: " + (r.error && r.error.message));
-        assert.equal(r.signal, null, "child killed by signal " + r.signal);
-        assert.equal(r.status, 0, "child exit " + r.status + ": " + r.stderr);
-        const o = JSON.parse(r.stdout.trim().split("\n").pop());
-        const net = o.eng.slope - o.before.slope, netSteady = o.eng.steady - o.before.steady, plant = o.ctl.slope - o.eng.slope;
+    it("GC (child): steady net |eng - before| <= 0.05 B/op, slope net reported, plant >= 16, 0 scavenges / majors (1e6 cycles too)", () => {
+        const o = a6Child(false, 1000000);
+        const net = o.eng.slope - o.before.slope, netSteady = o.netSteady, plant = o.ctl.slope - o.eng.slope;
         console.log("# REPORTED A6 B/op: base " + o.base.slope + " before " + o.before.slope + " eng " + o.eng.slope + " net " + net + " steady before " + o.before.steady + " eng " + o.eng.steady + " netSteady " + netSteady + " plant " + plant +
             " scavenges " + o.before.scav + "/" + o.eng.scav + "/" + o.ctl.scav + " majors " + o.before.maxMajor + "/" + o.eng.maxMajor + "/" + o.ctl.maxMajor + " long majors " + o.long.majors);
         for (const k of ["before", "eng", "ctl"]) { assert.equal(o[k].maxMajor, 0, k + " majors"); assert.equal(o[k].scav, 0, k + " scavenges (window must fit the semi-space)"); }
         // Q-B5-1: the pinned bound is the STEADY-STATE net (median-window B/op, eng - before) <= 0.05 B/op. The slope net stays REPORTED
         // only: JIT tier-up lumps land inside single windows (see .handoff/rungc-163/b5/a6/A6-FINDING.md).
+        // Q-A6N-1: a6Child passes --no-turbo-allocation-folding. With folding on, TurboFan allocates a cycle in larger chunks, the unused
+        // end of each 256 KB new-space page grows, and space_used_size counts it: not allocation (.handoff/a6-node24/A6-NODE24.md).
         assert.ok(Number.isFinite(o.before.steady) && Number.isFinite(o.eng.steady), "steady must be a finite number (NaN arrives as JSON null)");
-        assert.ok(Math.abs(netSteady) <= 0.05, "Q-B5-1: steady-state net |eng - before| must be <= 0.05 B/op, got " + netSteady);
+        assert.ok(Math.abs(netSteady) <= A6_BOUND, "Q-B5-1: steady-state net |eng - before| must be <= 0.05 B/op, got " + netSteady);
         assert.ok(plant >= 16, "the transient plant must read >= 16 B/op, got " + plant);
         assert.equal(o.long.majors, 0, "1e6 cycles: major GCs");
+    });
+    it("GC (child) must-fail control: engine + 32 B every 512th leaf dispose (0.125 B/op) reads net > 0.05 B/op (Q-A6N-1)", () => {
+        assert.ok(T_LEAF, "the control plants tryLeafDispose; " + ENGINE_PATH + " has none, so the row above is unproven");
+        const o = a6Child(true, 20000);
+        const netSteady = o.netSteady;
+        console.log("# REPORTED A6 control B/op: steady before " + o.before.steady + " planted eng " + o.eng.steady +
+            " netSteady " + netSteady + " scavenges " + o.before.scav + "/" + o.eng.scav +
+            " majors " + o.before.maxMajor + "/" + o.eng.maxMajor);
+        for (const k of ["before", "eng"]) { assert.equal(o[k].maxMajor, 0, k + " majors"); assert.equal(o[k].scav, 0, k + " scavenges"); }
+        assert.ok(Number.isFinite(o.before.steady) && Number.isFinite(o.eng.steady), "steady must be finite (NaN arrives as JSON null)");
+        assert.ok(netSteady > A6_BOUND, "Q-A6N-1: the planted 0.125 B/op must read above " + A6_BOUND + " B/op, got " + netSteady);
     });
 });
 

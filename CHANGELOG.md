@@ -77,12 +77,16 @@ the older build, below 1 is faster.
 
 ### Tests and pins
 
-- **New.** `test/150` (30 tests, leaf dispose rows against 3c4f590e) and `test/151` (19 tests, landing rows, including a
+- **New.** `test/150` (31 tests, leaf dispose rows against 3c4f590e) and `test/151` (19 tests, landing rows, including a
   queue stranded by a flush `CycleError`).
 - **`test/150` A6 (leaf create + dispose cycles).** The allocation row pins the steady-state net: the median per-window
   delta of windows 3 to 10 must satisfy |new - 1.6.2| <= 0.05 B/op (369.824 B/op on both builds in the probe in test/150's lane order; net -0.004 B/op with the lanes swapped). The slope
   net is printed as REPORTED only: it read -0.119 B/op, which is JIT tier-up (Maglev / TurboFan compiles of the lane's
   closures landing inside single windows), not an allocation difference (LEDGER #169).
+  On Node 24 only, the steady net read -0.184 B/op. That was unused space at the end of new-space pages, not allocation:
+  the same build in both lanes shows the same step. The child now runs with `--no-turbo-allocation-folding`, and the bound
+  is unchanged. REPORTED with the flag: net 0.0000 on Node 22.23.4, 24.15.0, 24.22.1 and 26.8.2. A new must-fail control
+  (the engine planted with a nominal 0.125 B/op) must read above 0.05; it read 0.130, 0.122, 0.122 and 0.138.
 - **`test/151` [A13].** A `stats()` per-kind row after top-level disposals of an unobserved signal, a computed and an
   effect, equal to 3c4f590e. It catches a wrong kind counter on the leaf path, which only the fuzz caught before (LEDGER
   #170). A second row in the block pins the teardown descent of an owner dispose, which does not reach the leaf path.
