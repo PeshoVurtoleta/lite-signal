@@ -90,8 +90,8 @@ the older build, below 1 is faster.
   `fixtures/b228`, `bench/soak/_mustfail.mjs`, `bench/soak/parity.json`, the soak calibration (untimed import recut, no
   count moved), `test/89`, `test/100`. `harness/visit-anchors.mjs` counts the two inline link frees (EDITS 15 -> 17), so
   the visit-anatomy golden equals 3c4f590e.
-- **Re-pinned again** to 7e0b1378 (the `reset()` fix, LEDGER #171): `test/45`, `bench/soak/parity.json`, the soak
-  calibration (untimed import recut, no count moved), `test/89`, `test/100`.
+- **Re-pinned again** to 7e0b1378 (the `reset()` fix, LEDGER #171): `test/45`, `139`, `141`, `bench/soak/parity.json`,
+  the soak calibration (untimed import recut, no count moved), `test/89`, `test/100`.
 
 ## [1.6.2] -- 2026-12-20
 
