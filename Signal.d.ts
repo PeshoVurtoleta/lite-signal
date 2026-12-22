@@ -553,6 +553,7 @@ export interface Registry {
      * being disposed is disposed with it. A watch() / when() whose stop threw has disposed its effect.
      * EXCEPTION: a stack overflow inside the walk itself stops it; the next top-level dispose() in this
      * registry, dispose() of the same handle, or reset() finishes it (until then snapshot() refuses).
+     * A top-level reset() also finishes a node that such an overflow left on no list (1.6.3, LEDGER #171).
      * An overflow before the walk starts disposes nothing: call dispose(handle) again.
      *
      * @throws The error itself when exactly one cleanup or listener threw; one `AggregateError` with

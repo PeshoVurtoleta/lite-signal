@@ -7,11 +7,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased] -- 1.6.3
 
 1.6.3 makes disposing a plain leaf node faster. No export, type or signature changes, and no new option. Behaviour equals
-1.6.2 except one internal counter (below). The one cost: disposing children that have cleanups is about 2 % slower in the
-measurement below.
+1.6.2 except one internal counter and one `reset()` fix (both below). The one cost: disposing children that have cleanups
+is about 2 % slower in the measurement below.
 
-The engine is `Signal.js` 2e533b81 (commit f864f19), measured against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1
-(636fa1c9).
+The engine is `Signal.js` 7e0b1378 (2e533b81, commit f864f19, plus the `reset()` fix below). The Speed section below
+measured 2e533b81 against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1 (636fa1c9); 7e0b1378 changes only the internal
+function `resetWalk` (REPORTED under Fixed below).
 
 ### Changed -- engine: leaf dispose fast path (rung C)
 
@@ -29,6 +30,15 @@ The engine is `Signal.js` 2e533b81 (commit f864f19), measured against 1.6.2 (`Si
   `dispose` wrapper loses 3 inline lines against 1.6.2 (`test/128` pins the exact loss; LEDGER #164).
 - **Oracle.** Differential fuzz, 200 seeds x 400 ops against 3c4f590e, with a white-box compare of every pooled slot:
   equal (leaf 70938, child 532, rung A 37099 entries).
+
+### Fixed -- engine: `reset()` finishes a node a stack overflow left on no list (LEDGER #171)
+
+- **The defect (1.6.2, `Signal.js` 3c4f590e, and 2e533b81).** A stack overflow at teardown's `for (;;)` loop back-edge, under V8 on-stack replacement (OSR; the working explanation, not something the fix depends on), can leave teardown's frame without running its catch. The node stays `FLAG_DYING` and counted in `dyingCount`, but is on no list (not on `dyingHead`, held by no open walk). `reset()` read such a node as an outer walk's and returned normally with it live, and every later `reset()` did the same, so "a second `reset()` returns with nothing live" did not hold in that registry. CI saw it as test/147 row "around rerun_pull": run 50717452452 (ubuntu, node v22.24.0, 3c4f590e) `["ends","threw","12/0","ok","12/0"]`, run 50670672009 (ubuntu, node v26.15.0, 3c4f590e) `["ends","17/0"]`.
+- **The fix.** `reset()`, at the top level only (no other disposal walk of that registry open), when only dying nodes are left and none is parked, scans the node pool, parks the bottom of each cut chain (a dying node that is no other dying node's owner) and runs another round, which finishes them. Cold path: only the internal function `resetWalk` changed (`Signal.js` 2e533b81 -> 7e0b1378). A nested `reset()` (from a cleanup) does not scan. `disposeNode` and `dispose()` are unchanged: an orphan is finished by the next `reset()` (or `destroy()`, which clears every list); until then `snapshot()` refuses, because the node is dying.
+- **Bytes (REPORTED, untimed, node v26.8.2, `--no-lazy --print-bytecode`).** `resetWalk` 445 -> 623 B; every other function of the engine has identical bytecode, operands included (191 blocks compared). `bench/inline-diff.mjs`: turbo 31/31 and maglev 43/43 SAME; lite-utils `inlining-budget-diff.sh` SAME.
+- **Gate.** New `test/152-orphan-dying-reset.test.mjs`, 30 tests (plain `node --test`: 29 pass, 1 skipped because R9 needs `--expose-gc`; with `--expose-gc`: 30 pass). A one-shot plant in a staged copy throws a marked error inside teardown's try and the staged catch rethrows it untouched (the skipped catch), in four shapes: the top node after its cleanups (the CI shape), the top node plus the child it had just entered, a chain of three, and the CI signature during `reset()`; plus a nested-`reset()` row, a retention row (lite-leak), a row where the scan itself overflows and a row with a dying child in pool slot 0 under a dying owner. On 2e533b81 and 3c4f590e 9 tests are red (7 rows: R1-R4, A2, R9, R11); R4 is `["threw","1/0","ok","1/0"]` (the CI signature) there and `["threw","0/0","ok","0/0"]` fixed. 10 named mutants of the fix are each killed by a named row. No allocation claim is made.
+- **Reproduction (REPORTED, untimed, 2026-12-21).** Counts of fresh processes on an Ubuntu VM with x64 node under Rosetta, node v22.23.5 and v26.13.1, both engines; arms run one after another per VM boot, not interleaved; host PRELIMINARY except one QUIET step: 29 reds in 1350 runs with OSR on, 0 in 900 with `--no-use-osr`. Not reproduced on macOS arm64 or Linux arm64. Not a gate.
+- **Open (LEDGER #172).** Moving teardown's walk loop out of the frame that holds its try/catch is a separate research item, not part of this fix.
 
 ### Speed
 
@@ -80,6 +90,8 @@ the older build, below 1 is faster.
   `fixtures/b228`, `bench/soak/_mustfail.mjs`, `bench/soak/parity.json`, the soak calibration (untimed import recut, no
   count moved), `test/89`, `test/100`. `harness/visit-anchors.mjs` counts the two inline link frees (EDITS 15 -> 17), so
   the visit-anatomy golden equals 3c4f590e.
+- **Re-pinned again** to 7e0b1378 (the `reset()` fix, LEDGER #171): `test/45`, `bench/soak/parity.json`, the soak
+  calibration (untimed import recut, no count moved), `test/89`, `test/100`.
 
 ## [1.6.2] -- 2026-12-20
 

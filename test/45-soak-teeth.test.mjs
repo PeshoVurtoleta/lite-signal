@@ -1150,18 +1150,19 @@ const RC = (sig) => 'oracle=O9 lane=RECYCLE sig=' + sig + ' known=none';
 const RC_ROWS = [
     // [name, the anchor (full line(s)) in the live Signal.js, the mutant's replacement, the row's specs, kernel sha256/8]
     ['T-RC-setgen', '        read.set = (value) => {\n            if (node.gen !== birthGen) return;\n',
-        '        read.set = (value) => {\n            const birthGen = node.gen; /* MUT: also blinds the re-checks after equals (#80 L-21) */\n', [RC('stale-write')], '04e29e44'],
+        '        read.set = (value) => {\n            const birthGen = node.gen; /* MUT: also blinds the re-checks after equals (#80 L-21) */\n', [RC('stale-write')], '00a6d4ec'],
     ['T-RC-readgen', '        if (this[NODE_GEN] !== node.gen) return undefined;   // stale handle: slot recycled (ABA guard, matches read())\n',
-        '', [RC('stale-read')], '24a45ed1'],
+        '', [RC('stale-read')], 'ef46bd1b'],
     // rungc-split (b3 B3): the anchor is f966411a's stale-handle line (stale handles return; a stale handle of a node whose teardown an
     // overflow cut short goes to disposeStale); the deletion still lets a stale handle dispose the recycled resident. Kernel cut on
     // f966411a ahead of the soak re-cut unit (ROWS_BASE8 / parity.json still 3c4f590e; the same cut on 3c4f590e's old line gives 6e8a8747);
     // re-cut on 2e533b81 (rungc-163 b4 C1: f966411a + one disposeGuarded comment line; the same cut on f966411a gives dc351530).
-    ['T-RC-dispgen', '        if (api[NODE_GEN] !== node.gen) { if (dyingHead !== null) disposeStale(node); return; }\n', '', [RC('stale-dispose')], '360d17ff'],
+    // re-cut on 7e0b1378 (fix171, the same cut; on 2e533b81 it gives 360d17ff).
+    ['T-RC-dispgen', '        if (api[NODE_GEN] !== node.gen) { if (dyingHead !== null) disposeStale(node); return; }\n', '', [RC('stale-dispose')], 'a47a81fa'],
     // b137 B4 (PLAN-b137 TASK 7 / A4): the b136 #51 sharedUpdate gen guard reverted to the HEAD aa154b6 line (history: on
     // ea0b64d1 the kernel WAS aa154b6's Signal.js; the C-RESET engine moved the rest of the file, b165 G2 Q3 (a))
     ['T-RC-updgen', '    function sharedUpdate(fn) { const node = this[NODE_PTR]; if (this[NODE_GEN] !== node.gen) return undefined; return this.set(fn(node.value)); }\n',
-        '    function sharedUpdate(fn) { return this.set(fn(this[NODE_PTR].value)); }\n', [RC('stale-write')], '0c87759d'],
+        '    function sharedUpdate(fn) { return this.set(fn(this[NODE_PTR].value)); }\n', [RC('stale-write')], '524b1ef3'],
 ];
 // History (b137 A4 -> b165 G2 Q3 (a)): on ROWS_BASE8 ea0b64d1 the T-RC-updgen kernel was byte-equal to `git show aa154b6:Signal.js`
 // (sha256 ec6d7156..., b137 B0 FACTS: k-ec6d7156/Signal.js). Since the C-RESET engine (482a1d98 / d235e505) it is not, so
@@ -1203,9 +1204,11 @@ const RC_ROWS = [
 // way (.handoff/rel162/evidence/recut.log; the same cut on 9e0e6d9b gives the old 23).
 // rungc-163 re-pin (leaf dispose, tryLeafDispose): 3c4f590e -> 2e533b81, the 23 re-cut the same way (.handoff/rungc-163/b4/coder-S/
 // recut.log; the same cut on 3c4f590e gives the old 23; T-RC-dispgen re-anchored and cut by b4 C1, see its row).
+// fix171 re-pin (resetWalk parks orphan dying nodes, LEDGER #171): 2e533b81 -> 7e0b1378, the kernels re-cut the same way
+// (.handoff/fix171/coder-B2/recut.log; the same cut on 2e533b81 gives the old ones).
 // It must equal the parity.json Signal.js pin
 // AND the live Signal.js: a parity re-pin without re-pinning these shas (and re-measuring the T-RC / T-SC heads) is red.
-const ROWS_BASE8 = '2e533b81';
+const ROWS_BASE8 = '7e0b1378';
 function rowsBase() {
     const base = readFileSync(join(ROOT, 'Signal.js'), 'utf8');
     const live8 = createHash('sha256').update(base).digest('hex').slice(0, 8);
@@ -1288,13 +1291,13 @@ const A_SC_THUNK = '                    if (node.gen === gen && (node.flags & 2 
 const SC_ROWS = [
     // [name, the anchor (full line) in the live Signal.js, the mutant's replacement, the row's specs, kernel sha256/8]
     ['T-SC-dropcall', '                                scheduler(node.schedulerThunk);  // reuse cached thunk\n',
-        '                                /* MUT dropcall */\n', [SC('O4', 'effect-dead')], '12336a12'],
+        '                                /* MUT dropcall */\n', [SC('O4', 'effect-dead')], '6ca974e9'],
     ['T-SC-wedge', A_SC_THUNK,
-        '                    if (false && node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n', [SC('O4', 'effect-dead')], 'c3310f26'],
+        '                    if (false && node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n', [SC('O4', 'effect-dead')], 'aa0a2f63'],
     ['T-SC-thunkgen', A_SC_THUNK,
-        '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n', [SC('O9', 'stale-thunk')], '0f25f170'],
+        '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n', [SC('O9', 'stale-thunk')], '14c919ff'],
     ['T-SC-syncrun', '                scheduler(node.schedulerThunk);\n',
-        '                /* MUT syncrun */ executeEffect(node);\n', [SC('O9', 'stale-thunk')], '7f484e27'],
+        '                /* MUT syncrun */ executeEffect(node);\n', [SC('O9', 'stale-thunk')], 'f79c0982'],
 ];
 const SC_ENV = { SOAK_LANES: 'SCHEDULER' };
 const SC_COV_ENV = { SOAK_LANES: 'SCHEDULER', SOAK_MUSTFAIL: 'cov-off:thunk-recycled' };
@@ -1416,38 +1419,38 @@ const A_RW_TEARDOWN = '                        try { errs = teardown(n, errs); }
 const RESET_ROWS = [
     ['T-REG-F10', [['        if (ns !== 0) throw new Error("[lite-signal] destroy: graph not settled (" + NOT_SETTLED_REASON[ns] + ")");\n', '']],
         [REG('O6', 'expected-escape-missing'), REG('O5', 'kind-count'), REG('O5', 'node-count'), REG('O5', 'link-count'),
-            REG('O1', 'computed-mismatch'), REG('O4', 'effect-dead'), REG('O6', 'escape-TypeError')], '8b258ec9'],
+            REG('O1', 'computed-mismatch'), REG('O4', 'effect-dead'), REG('O6', 'escape-TypeError')], '587786d5'],
     ['T-RESET-noop', [['        try { errs = batch(resetRounds); } catch (e) { fe = e; fthrew = true; } finally { disposeDepth--; }\n', '        disposeDepth--;' + MUT + 'T-RESET-noop\n']],
         [REG('O6', 'expected-escape-missing'), REG('O5', 'kind-count'), REG('O5', 'node-count'), REG('O5', 'link-count'),
-            REG('O8', 'mirror-links'), REG('OW', 'reset-cleanup')], '1a56e80e'],
+            REG('O8', 'mirror-links'), REG('OW', 'reset-cleanup')], '13b69e6a'],
     ['T-RESET-nocleanup', [[A_RW_TEARDOWN, '                        n.cleanupFn = undefined;' + MUT + 'T-RESET-nocleanup-A\n' + A_RW_TEARDOWN]],
-        [REG('OW', 'reset-cleanup')], '63feac01'],
+        [REG('OW', 'reset-cleanup')], '1ae53360'],
     ['T-RESET-silent-op2', [['                    if (mutationHook !== null && (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {\n',
         '                    if (mutationHook !== null && disposeDepth === 0 && (mute === null || ((tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)) | 0) >= 0)) {' + MUT + 'T-RESET-silent-op2-A\n']],
-        [REG('O8', 'mirror-links')], '4a9b4fc7'],
+        [REG('O8', 'mirror-links')], '32fe9ff8'],
     // 1.6.2 (ruling R-1: one op 2 per node, no retries): the mark "announced" is dropped
     ['T-RESET-twice-op2', [['                    n.revertEpoch = f | 1024;\n', '                    n.revertEpoch = f;' + MUT + 'T-RESET-twice-op2\n']],
-        [REG('O8', 'mirror-links')], '843b4f8b'],
+        [REG('O8', 'mirror-links')], 'f4a6af67'],
     ['T-RESET-wrap', [['            if (errs.length === 1) throw errs[0];\n', '            if (errs.length === 1) throw new Error(errs[0].message);' + MUT + 'T-RESET-wrap\n']],
-        [REG('O6', 'escape-Error'), REG('O6', 'expected-escape-missing'), REG('OW', 'reset-cleanup')], 'dccdedd0'],
+        [REG('O6', 'escape-Error'), REG('O6', 'expected-escape-missing'), REG('OW', 'reset-cleanup')], '3b431390'],
     ['T-RESET-noagg', [['            throw new AggregateError(errs, "reset: cleanups threw");\n', '            throw errs[0];' + MUT + 'T-RESET-noagg\n']],
-        [REG('O6', 'expected-escape-missing'), REG('OW', 'reset-cleanup')], '6fa98ed2'],
+        [REG('O6', 'expected-escape-missing'), REG('OW', 'reset-cleanup')], '9689c1dd'],
     ['T-RESET-reason', [['        if (isFlushing) return 1;\n', '        if (currentObserver !== null) return 3;' + MUT + 'T-RESET-reason (moved above isFlushing)\n        if (isFlushing) return 1;\n'],
         ['        if (currentObserver !== null) return 3;\n', '']],
-        [REG('O6', 'escape-Error'), REG('O6', 'expected-escape-missing')], '240ab723'],
+        [REG('O6', 'escape-Error'), REG('O6', 'expected-escape-missing')], 'c820682e'],
 ];
 // [name, the anchor in the live Signal.js, the replacement (b139 B1b mkmut.mjs), specs, kernel sha256/8 on ROWS_BASE8]
 // (each kernel byte-equal to .handoff/b139-evidence/b1b/mut/<name>/Signal.js, b140 B2b)
 const CAP_ROWS = [
     ['T-cap-node', 'policy === "throw" && nodePool.length >= currentNodesCapacity', 'policy === "throw" && nodePool.length > currentNodesCapacity',
-        [CAP('O6', 'expected-escape-missing')], '61639ffb'],
+        [CAP('O6', 'expected-escape-missing')], 'b12ccc72'],
     ['T-cap-link', 'policy === "throw" && linkPool.length >= currentLinkCapacity', 'policy === "throw" && linkPool.length > currentLinkCapacity',
-        [CAP('O6', 'expected-escape-missing')], 'a4ff462a'],
+        [CAP('O6', 'expected-escape-missing')], '2f93a9f4'],
     ['T-cap-ceiling', 'const maxLinkLimit = currentLinkCapacity * 16;', 'const maxLinkLimit = currentLinkCapacity * 17;',
-        [CAP('O6', 'expected-escape-missing')], '3611283d'],
+        [CAP('O6', 'expected-escape-missing')], '34fbc1f4'],
     // 1.6.2: teardown returns a dying node's dep links itself, so the mutant moved there from freeLink (only a sever calls it now)
     ['T-cap-residue', '                    d.nextFree = freeLinkHead;\n                    freeLinkHead = d;\n                    activeLinks = (activeLinks - 1) | 0;\n',
-        '                    // MUTANT T-cap-residue: link not freed (not pooled, activeLinks not decremented)\n', [CAP('O5', 'link-count')], '1928702f'],
+        '                    // MUTANT T-cap-residue: link not freed (not pooled, activeLinks not decremented)\n', [CAP('O5', 'link-count')], '56e538b6'],
 ];
 const shape = (c) => [c.run, c.base, c.env, c.argv, c.patches, c.arm, c.expect.exit, c.expect.kind, c.expect.lines, c.expect.specs];
 
@@ -1745,10 +1748,10 @@ const A_SNAP_EV = '                    node.evalVersion = evs[i];   // D-M: the 
 // [name, anchor in the live Signal.js restore() pass 1, replacement, spec sig, kernel sha256/8 on ROWS_BASE8]; each kernel is
 // byte-equal to .handoff/r8-evidence/A0/kernels/M-OS-<x>/Signal.js (the A0 measured tamper kernels, R8-16)
 const SNAP_ROWS = [
-    ['T-SNAP-roundtrip', A_SNAP_EV + '                    node.markEpoch = mes[i];\n', A_SNAP_EV, 'roundtrip', '3e029f3a'],
+    ['T-SNAP-roundtrip', A_SNAP_EV + '                    node.markEpoch = mes[i];\n', A_SNAP_EV, 'roundtrip', '6db0907f'],
     ['T-SNAP-refire', '                handle = disposeFn;\n',
-        '                handle = disposeFn;\n                try { fn(); } catch (e) { /* M-OS-refire */ }\n', 'refire', '84a0eeeb'],
-    ['T-SNAP-clean', A_SNAP_EV, '                    node.evalVersion = 0;   // M-OS-clean\n', 'clean-bit', 'fd964be0'],
+        '                handle = disposeFn;\n                try { fn(); } catch (e) { /* M-OS-refire */ }\n', 'refire', '8962a7f3'],
+    ['T-SNAP-clean', A_SNAP_EV, '                    node.evalVersion = 0;   // M-OS-clean\n', 'clean-bit', 'e35c957b'],
 ];
 // The frozen pre-C1 build (git archive 7548461, rebased as dc7ed8f; .handoff is gitignored, so this row SKIPS without it)
 const FROZEN_MAIN = join(ROOT, '.handoff', 'r8-evidence', 'before-C-7548461', 'bench', 'soak', 'main.mjs');

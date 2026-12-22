@@ -3760,10 +3760,11 @@ export function createRegistry(config) {
      * every live root and every live child waiting under a dying owner. teardown returns the errors of
      * the callbacks, and throws only on a stack overflow at its entry, which leaves the node for the
      * next round; finishDying throws only on one in its own frame. Both are collected too. Done when only
-     * dying nodes are left: those of an outer open walk. A round counts toward maxFlushPasses when it
-     * created a node (why 1) or disposed nothing (why 2); past the bound it leaves the D-6
-     * AggregateError in resetFail and returns null (reset() throws it after the closing flush). In a
-     * nested reset() a round that disposed nothing ends it instead.
+     * dying nodes are left and none is parked: in a nested reset() those of an outer open walk; at depth 0
+     * it first parks the orphans an overflow cut off dyingHead (LEDGER #171) and runs another round. A round
+     * counts toward maxFlushPasses when it created a node (why 1) or disposed nothing (why 2); past the
+     * bound it leaves the D-6 AggregateError in resetFail and returns null (reset() throws it after the
+     * closing flush). In a nested reset() a round that disposed nothing ends it instead.
      * nodeSeq / statTotalDisposals are only copied and compared; every counter is a Smi local.
      * Cold.
      * @private
@@ -3772,7 +3773,31 @@ export function createRegistry(config) {
         let errs = null;
         let counted = 0;
         let why = 0;
-        while (activeNodes !== dyingCount || dyingHead !== null) {   // dying nodes belong to an outer open walk
+        for (;;) {
+            // ORPHANS (LEDGER #171): at depth 0 of reset() (tdWalks === 1, no other walk of this registry open)
+            // every FLAG_DYING node is on dyingHead or an owner, through `owner`, of one that is. An overflow that
+            // leaves teardown's frame without its catch (V8 OSR at the loop back-edge) breaks this: the node stays
+            // dying on no list. Here only dying nodes are left and none is parked, so each is such an orphan or
+            // its owner: park the bottom of each cut chain (resuming it climbs to the rest; dyingHead entries stay
+            // disjoint chains) and run the round. The marks go through nextFree. That field is null on every dying
+            // node off dyingHead: createNode / nodeMiss null it when they take a slot and finishDying when it pops one;
+            // only a park writes it.
+            // Pass 2 restores it. An overflow in either pass throws out of reset() and leaves only marks; a later
+            // scan rewrites or clears them (a stale mark costs at most one counted round).
+            if (activeNodes === dyingCount && dyingHead === null) {   // only dying nodes left, none parked
+                if (dyingCount === 0 || tdWalks !== 1) break;   // done, or an outer open walk's nodes (nested reset())
+                for (let i = nodePool.length - 1; i >= 0; i--) {   // 1: mark each dying owner of a node
+                    const d = nodePool[i], o = d.owner;
+                    if (o !== null && o.flags === 256 /* FLAG_DYING */) o.nextFree = d;
+                }
+                for (let i = nodePool.length - 1; i >= 0; i--) {   // 2: park the unmarked (bottoms), unmark the rest
+                    const d = nodePool[i];
+                    if (d.flags === 256 /* FLAG_DYING */) {
+                        if (d.nextFree === null) { d.nextFree = dyingHead; dyingHead = d; }
+                        else d.nextFree = null;
+                    }
+                }
+            }
             // D-b160-1: counted rounds only grow, by 1, so any maxFlushPasses bounds the loop.
             if (counted >= maxFlushPasses) {
                 resetFail = new AggregateError(errs !== null ? errs : [], why === 2
@@ -3796,6 +3821,7 @@ export function createRegistry(config) {
                     // A root, or a child still waiting under an owner that an outer walk is disposing.
                     if ((n.flags & kind) !== 0 && (n.owner === null || n.owner.flags === 256 /* FLAG_DYING */)) {
                         try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry: the node is still live
+                            // (or a throw that skipped teardown's catch: the node is an orphan, see ORPHANS above)
                             if (errs === null) errs = [e]; else errs[errs.length] = e;
                         }
                     }
