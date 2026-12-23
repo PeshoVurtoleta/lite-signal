@@ -36,7 +36,7 @@ function `resetWalk` (REPORTED under Fixed below).
 - **The defect (1.6.2, `Signal.js` 3c4f590e, and 2e533b81).** A stack overflow at teardown's `for (;;)` loop back-edge, under V8 on-stack replacement (OSR; the working explanation, not something the fix depends on), can leave teardown's frame without running its catch. The node stays `FLAG_DYING` and counted in `dyingCount`, but is on no list (not on `dyingHead`, held by no open walk). `reset()` read such a node as an outer walk's and returned normally with it live, and every later `reset()` did the same, so "a second `reset()` returns with nothing live" did not hold in that registry. CI saw it as test/147 row "around rerun_pull": run 50717452452 (ubuntu, node v22.24.0, 3c4f590e) `["ends","threw","12/0","ok","12/0"]`, run 50670672009 (ubuntu, node v26.15.0, 3c4f590e) `["ends","17/0"]`.
 - **The fix.** `reset()`, at the top level only (no other disposal walk of that registry open), when only dying nodes are left and none is parked, scans the node pool, parks the bottom of each cut chain (a dying node that is no other dying node's owner) and runs another round, which finishes them. Cold path: only the internal function `resetWalk` changed (`Signal.js` 2e533b81 -> 7e0b1378). A nested `reset()` (from a cleanup) does not scan. `disposeNode` and `dispose()` are unchanged: an orphan is finished by the next `reset()` (or `destroy()`, which clears every list); until then `snapshot()` refuses, because the node is dying.
 - **Bytes (REPORTED, untimed, node v26.8.2, `--no-lazy --print-bytecode`).** `resetWalk` 445 -> 623 B; every other function of the engine has identical bytecode, operands included (191 blocks compared). `bench/inline-diff.mjs`: turbo 31/31 and maglev 43/43 SAME; lite-utils `inlining-budget-diff.sh` SAME.
-- **Gate.** New `test/152-orphan-dying-reset.test.mjs`, 30 tests (plain `node --test`: 29 pass, 1 skipped because R9 needs `--expose-gc`; with `--expose-gc`: 30 pass). A one-shot plant in a staged copy throws a marked error inside teardown's try and the staged catch rethrows it untouched (the skipped catch), in four shapes: the top node after its cleanups (the CI shape), the top node plus the child it had just entered, a chain of three, and the CI signature during `reset()`; plus a nested-`reset()` row, a retention row (lite-leak), a row where the scan itself overflows and a row with a dying child in pool slot 0 under a dying owner. On 2e533b81 and 3c4f590e 9 tests are red (7 rows: R1-R4, A2, R9, R11); R4 is `["threw","1/0","ok","1/0"]` (the CI signature) there and `["threw","0/0","ok","0/0"]` fixed. 10 named mutants of the fix are each killed by a named row. No allocation claim is made.
+- **Gate.** New `test/152-orphan-dying-reset.test.mjs`, 30 tests (plain `node --test`: 29 pass, 1 skipped because R9 needs `--expose-gc`; with `--expose-gc`: 30 pass). A one-shot plant in a staged copy throws a marked error inside teardown's try and the staged catch rethrows it untouched (the skipped catch), in four shapes: the top node after its cleanups (the CI shape), the top node plus the child it had just entered, a chain of three, and the CI signature during `reset()`; plus a nested-`reset()` row, a retention row (lite-leak), a row where the scan itself overflows and a row with a dying child in pool slot 0 under a dying owner. On 2e533b81 and 3c4f590e 9 tests are red with `--expose-gc` (7 rows: R1-R4, A2, R9, R11), 8 without it (R9 is skipped); R4 is `["threw","1/0","ok","1/0"]` (the CI signature) there and `["threw","0/0","ok","0/0"]` fixed. 10 named mutants of the fix are each killed by a named row. No allocation claim is made.
 - **Reproduction (REPORTED, untimed, 2026-12-21).** Counts of fresh processes on an Ubuntu VM with x64 node under Rosetta, node v22.23.5 and v26.13.1, both engines; arms run one after another per VM boot, not interleaved; host PRELIMINARY except one QUIET step: 29 reds in 1350 runs with OSR on, 0 in 900 with `--no-use-osr`. Not reproduced on macOS arm64 or Linux arm64. Not a gate.
 - **Open (LEDGER #172).** Moving teardown's walk loop out of the frame that holds its try/catch is a separate research item, not part of this fix.
 
@@ -77,8 +77,10 @@ the older build, below 1 is faster.
 
 ### Tests and pins
 
-- **New.** `test/150` (31 tests, leaf dispose rows against 3c4f590e) and `test/151` (19 tests, landing rows, including a
-  queue stranded by a flush `CycleError`).
+- **New.** `test/150` (31 tests, leaf dispose rows against 3c4f590e), `test/151` (19 tests, landing rows, including a
+  queue stranded by a flush `CycleError`), `test/152` (30 tests, the `reset()` fix above) and `test/153` (89 tests: 62 rows
+  that show where one disposal operation ends, so where the 500000 limit starts a new count, and 27 must-fail controls; no
+  engine change).
 - **`test/150` A6 (leaf create + dispose cycles).** The allocation row pins the steady-state net: the median per-window
   delta of windows 3 to 10 must satisfy |new - 1.6.2| <= 0.05 B/op (369.824 B/op on both builds in the probe in test/150's lane order; net -0.004 B/op with the lanes swapped). The slope
   net is printed as REPORTED only: it read -0.119 B/op, which is JIT tier-up (Maglev / TurboFan compiles of the lane's
@@ -90,12 +92,27 @@ the older build, below 1 is faster.
 - **`test/151` [A13].** A `stats()` per-kind row after top-level disposals of an unobserved signal, a computed and an
   effect, equal to 3c4f590e. It catches a wrong kind counter on the leaf path, which only the fuzz caught before (LEDGER
   #170). A second row in the block pins the teardown descent of an owner dispose, which does not reach the leaf path.
-- **Re-pinned** to 2e533b81: `test/45`, `88`, `110`, `118`, `128`, `139`, `141`, `147`, `148`, `fixtures/dispose/kit.mjs`,
+- **Re-pinned** to 2e533b81: `test/45`, `54`, `88`, `110`, `118`, `128`, `139`, `141`, `147`, `148`, `fixtures/dispose/kit.mjs`,
   `fixtures/b228`, `bench/soak/_mustfail.mjs`, `bench/soak/parity.json`, the soak calibration (untimed import recut, no
   count moved), `test/89`, `test/100`. `harness/visit-anchors.mjs` counts the two inline link frees (EDITS 15 -> 17), so
   the visit-anatomy golden equals 3c4f590e.
 - **Re-pinned again** to 7e0b1378 (the `reset()` fix, LEDGER #171): `test/45`, `139`, `141`, `bench/soak/parity.json`,
   the soak calibration (untimed import recut, no count moved), `test/89`, `test/100`.
+
+### Documentation
+
+Corrected against the engine; none of these changes behaviour.
+
+- **README.** An effect's write to its own dependency is absorbed, and a write inside a computed is not refused. The
+  README said both end in `CycleError`. Effects that keep re-triggering each other still do. The README now names one open defect:
+  after a write inside a computed, an effect that reads that computed without being subscribed to it can cause a false `CycleError`.
+- **README, llms.txt.** A run that registers two or more `onCleanup` functions allocates one array for them. The zero-allocation
+  text did not say so.
+- **llms.txt.** `createScope` adopts a `computedBox`; only plain signals and `signalBox`es are not adopted.
+- **Signal.d.ts (comments only).** `stats().signals` and `stats().computeds` count live nodes, not nodes ever created.
+- Smaller corrections: the mark stack (a chain through the nodes since 1.3.0), the cost of a clean read, ES2021 syntax, the
+  generation counter of a leaf (one write of +2 since 1.6.3), the conformance table, the VersionMatrix commands,
+  and what starts a new count of the 500000-node limit (activity in another registry can).
 
 ## [1.6.2] -- 2026-12-20
 

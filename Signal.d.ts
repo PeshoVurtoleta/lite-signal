@@ -109,9 +109,9 @@ export interface ComputedBox<T> {
 // --- Diagnostics --------------------------------------------------------------
 
 export interface RegistryStats {
-    /** Number of signals created in this registry's lifetime. */
+    /** Number of signals currently alive (decrements on dispose). */
     signals: number;
-    /** Number of computeds created in this registry's lifetime. */
+    /** Number of computeds currently alive (decrements on dispose). */
     computeds: number;
     /** Number of effects currently alive (decrements on dispose). */
     effects: number;
@@ -145,7 +145,7 @@ export interface RegistryStats {
      */
     totalAllocations: number;
     /**
-     * Cumulative count of every node returned to the pool (`disposeNode`). Monotonic;
+     * Cumulative count of every node returned to the pool by a disposal. Monotonic;
      * zeroed only by {@link Registry.destroy}; {@link Registry.reset} grows it by the nodes
      * it disposes. In a quiescent registry
      * `totalAllocations - totalDisposals === activeNodes`. Added in 1.4.0.
@@ -560,7 +560,8 @@ export interface Registry {
      *   message `dispose: cleanups or listeners threw` and `errors` in throw order when several did (1.6.2).
      * @throws Error with a message that starts with `CycleError: dispose did not settle` (1.6.2) when a
      *   cleanup or listener keeps creating nodes that are disposed in the same disposal, after about
-     *   500000 new nodes (all disposals in one batch() or one flush count together). Nothing of the
+     *   500000 new nodes (all disposals in one batch() or one flush count together, unless an accepted
+     *   write, a batch, a disposal or a reset() of another registry between them starts a new count). Nothing of the
      *   disposed tree stays live. Limits: README 'dispose'.
      */
     dispose(api: Disposable): void;
