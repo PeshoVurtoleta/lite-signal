@@ -503,7 +503,7 @@ function dormant(r, ahead) {
     let rr = null, restoreErr = null;
     try { rr = r.restore(Object.assign({}, snap, { gv: gv === 0 ? 1 : gv }), { fnsById: { [eId]: () => { runs++; seen.push(H[sId]()); } }, handles: H }); } catch (e) { restoreErr = msg(e); }
     if (rr === null) return { restoreErr };
-    // reach guard (b188-2): the restored stamp's distance to the restored gv, taken before the batch (preBatchEvals = gv, so x = -ahead)
+    // reach guard (b188-2): the restored stamp's distance to the restored gv, taken before the batch (the capture = gv, so x = -ahead)
     const sn0 = rr.snapshot(); const en0 = sn0.nodes.find((x) => x.id === eId);
     const stampDist = en0 ? ((en0.evalVersion - sn0.gv) | 0) : "noNode";
     const s = H[sId]; const v0 = ver(rr, sId);
@@ -655,7 +655,7 @@ f5.push({ id: "F5-Fl", kind: "PIN", name: "5A created in a flush: inner throws s
         let w2 = "none"; try { s.set(5); } catch (e) { w2 = msg(e); }
         return { threw, handle, live, eLog: st.eLog, innerRuns: runsAtEnd, write: w, runsAfterWrite: st.runs - runsAtEnd, write2: w2 };
     }, exp: { threw: "stale-zero", handle: false, live: 1, eLog: [], innerRuns: 1, write: "none", runsAfterWrite: 0, write2: "none" } });
-// F5-R (PIN, kills WIT-BOTH): witness on a recycled slot. createNode gives every allocation a fresh id (D0g-4), so the recycled
+// F5-R (PIN, kills WIT-BOTH): witness on a recycled slot. Every allocation gets a fresh id (D0g-4), so the recycled
 // slot has the same node object, a NEW id and a moved gen; a plain throw still throws and disposes.
 f5.push({ id: "F5-R", kind: "PIN", name: "recycled slot + witness, plain throw: still throws and disposes (sameSlot true, sameId false, gen moved)", bands: STD,
     f: (r) => {

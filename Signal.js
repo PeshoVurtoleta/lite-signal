@@ -1,5 +1,5 @@
 /**
- * @zakkster/lite-signal v1.6.2
+ * @zakkster/lite-signal v1.6.3
  * --------------------
  * Hybrid Doubly-Linked-List Reactive Graph Engine -- decoupled (Signal1_3) base
  * with the two 1.1.3 performance fixes ported in:
@@ -55,7 +55,7 @@
  *   the OWNER (and OBSERVER) for the duration of a callback so nodes created
  *   inside survive the enclosing scope's re-runs; runWithOwner (re-attaching to a
  *   chosen owner) remains future work on the same split. untrack suppresses
- *   tracking without orphaning created nodes. createNode and onCleanup key off
+ *   tracking without orphaning created nodes. Node birth and onCleanup key off
  *   the OWNER; the read fast-path and allocateLink key off the OBSERVER.
  *
  *   TRACKING INVARIANT (LEDGER #30): tracking is on iff `currentObserver !== null`.
@@ -110,11 +110,11 @@ const FLAG_ERR_OR_STALE = FLAG_HAS_ERROR | FLAG_STALE_READ;
 // 1.6.0: box-form witness for snapshot(). OR'd into the node's flags at
 // signalBox/computedBox creation (folds into the existing flags write -- zero
 // new allocation, off the 56 B/op box path; the hook's op 1 / op 2 flags carry it: signalBox 160, computedBox 129). snapshotKind reads it directly.
-// Never inspected by any hot body; createNode overwrites flags wholesale on
+// Never inspected by any hot body; each constructor overwrites all flags on
 // recycle so it never lingers on a reused slot.
 const FLAG_BOX = 1 << 7;   // bits 0-6 are taken (1 << 6 = FLAG_STALE_READ)
-// The box constructors' createNode flags, folded at module scope: one const load at the
-// call site, no OR. createNode stores flags wholesale, so the box bit rides the existing write.
+// The flags of the two box kinds. The box constructors write these values as literals
+// (160 and 129) in the one store that sets the node's flags, so the box bit costs no extra write.
 const FLAG_SIGNAL_BOX = FLAG_SIGNAL | FLAG_BOX;
 const FLAG_COMPUTED_BOX = FLAG_COMPUTED | FLAG_BOX;
 // 1.6.2: bit 8 (256) is FLAG_DYING, written as a literal at every use. It is the node's ONLY flag from the start
@@ -158,14 +158,18 @@ class ReactiveNode {
         /** Optional effect scheduler. */
         this.scheduler = undefined;
         /** Cached gen-bound trampoline that re-enters executeEffect under the scheduler.
-         *  Allocated once on the first set with a scheduler; recycled with the slot. (1.2.0) */
+         *  Allocated once on the first set with a scheduler; recycled with the slot. (1.2.0)
+         *  On a SIGNAL (never scheduled): the value captured at its first .set() inside the current batch. */
         this.schedulerThunk = undefined;
 
         /** Bumped on every change that mutates value. 32-bit modular. */
         this.version = 0;
         /** Last globalVersion at which this node was re-evaluated. */
         this.evalVersion = 0;
-        /** Last globalVersion at which this node was marked dirty (de-duplicates traversal). */
+        /** Last globalVersion at which this node was marked dirty (de-duplicates traversal).
+         *  On a SIGNAL (never marked): globalVersion at the batch capture (FIX-R; A3, F5; D-AUD-3); revertBlocked
+         *  compares each subscriber's evalVersion against it. A signal's evalVersion stays 0 (#94), so it holds
+         *  no capture. */
         this.markEpoch = 0;
         // 1.6.2: a disposal bumps it twice, at its start (enterDeath) and at its end.
         /** Recycle generation: bumped on dispose, used to invalidate stale scheduler closures and disposer handles. */
@@ -173,17 +177,11 @@ class ReactiveNode {
         /** Stable per-allocation id for introspection/devtools (1.1.5). Reassigned on each allocate-from-pool. */
         this.id = 0;
 
-        /** Captured value at first .set() inside the current batch (pre-batch revert detection). */
-        this.preBatchValue = undefined;
         /** Captured version at first .set() inside the current batch. */
         this.preBatchVersion = 0;
         /** batchEpoch that owns the capture; 0 = no capture. While the node is dying (flags 256) it holds the
          *  node's old flags instead, plus bit 512 = own cleanups started and bit 1024 = op 2 announced. */
         this.revertEpoch = 0;
-        /** FIX-R (A3, F5; D-AUD-3): globalVersion at the capture (the name predates D-AUD-3); revertBlocked
-         *  compares each subscriber's evalVersion against it. An int32 like version / evalVersion: past 2^30
-         *  it leaves the 31-bit Smi range of pointer-compressed V8. */
-        this.preBatchEvals = 0;
 
         // Doubly-linked dependency list (this node depends on these sources).
         this.headDep = null;
@@ -752,15 +750,28 @@ export function createRegistry(config) {
     }
     const nodePool = [];
     var freeNodeHead = null;
-    const linkPool = [];
+    // Node pool: one array for the eager block, then segments of 256, 512 .. 16384 slots, filled 256 nodes at a time (the
+    // arrays of 16384 slots go to large-object space, LEDGER #140). `seg` = the segment being filled. Links have no array:
+    // each one is on the free list or in its target's dep list.
+    var seg = null;
     var freeLinkHead = null;
+    nodePoolLen = 0;
+    linkPoolLen = 0;
+    segN = 0;
+    segCap = 256;
     if (prealloc === "eager") {
-        for (let i = 0; i < currentNodesCapacity; i++) nodePool[i] = new ReactiveNode();
-        freeNodeHead = nodePool[0];
-        for (let i = 0; i < currentNodesCapacity - 1; i++) nodePool[i].nextFree = nodePool[i + 1];
-        for (let i = 0; i < currentLinkCapacity; i++) linkPool[i] = new ReactiveLink();
-        freeLinkHead = linkPool[0];
-        for (let i = 0; i < currentLinkCapacity - 1; i++) linkPool[i].nextFree = linkPool[i + 1];
+        const n0 = new ReactiveNode();
+        const nc = [n0];
+        let prevN = n0;
+        for (let i = 1; i < currentNodesCapacity; i++) { const n = new ReactiveNode(); nc.push(n); prevN.nextFree = n; prevN = n; }
+        nodePool.push(nc);
+        nodePoolLen = currentNodesCapacity;
+        freeNodeHead = n0;
+        const l0 = new ReactiveLink();
+        let prevL = l0;
+        for (let i = 1; i < currentLinkCapacity; i++) { const l = new ReactiveLink(); prevL.nextFree = l; prevL = l; }
+        linkPoolLen = currentLinkCapacity;
+        freeLinkHead = l0;
     }
 
     var activeNodes = 0;
@@ -773,7 +784,7 @@ export function createRegistry(config) {
     // Monotonic across the registry's life; zeroed only by destroy() (reset() keeps them and
     // adds its disposals to totalDisposals: C-RESET D-1). Three integer
     // bumps at existing chokepoints -- no new node fields, no hot-path cost.
-    var statTotalAllocations = 0;   // bumped on every createNode (pool pop OR fresh build)
+    var statTotalAllocations = 0;   // bumped for each node taken (pool pop OR fresh build)
     var statTotalDisposals = 0;     // bumped at the end of every node's teardown
     var statPoolGrowths = 0;        // bumped when a node/link chunk pushes capacity past its ledger
 
@@ -1017,37 +1028,38 @@ export function createRegistry(config) {
 
         let link;
         if (freeLinkHead === null) {
-            if (policy === "throw" && linkPool.length >= currentLinkCapacity) throw new CapacityError("links", currentLinkCapacity);
+            if (policy === "throw" && linkPoolLen >= currentLinkCapacity) throw new CapacityError("links", currentLinkCapacity);
             // Incremental growth (P0): construct links on a free-list miss instead
             // of doubling with an eager construction burst. The capacity LEDGER
             // still doubles (stats() / ceiling semantics are unchanged) -- only the
             // physical allocation is amortized. Eliminates multi-ms pauses in hot loops.
-            if (linkPool.length >= maxLinkLimit) throw new CapacityError("links", maxLinkLimit);
+            if (linkPoolLen >= maxLinkLimit) throw new CapacityError("links", maxLinkLimit);
             // Chunked refill (P1 rev2): construct a CONTIGUOUS run of links on a
             // miss. Restores eager-pool heap locality for traversal-heavy graphs
             // (lazy one-at-a-time construction interleaves pool objects with
             // user allocations and costs 10-25% on dynamic/large-graph shapes)
             // while keeping pauses bounded (~chunk x ~0.5us) and startup lazy.
             let limit = (policy === "throw") ? currentLinkCapacity : maxLinkLimit;
-            let chunk = limit - linkPool.length;
+            let chunk = limit - linkPoolLen;
             if (chunk > 1024) chunk = 1024;
             link = new ReactiveLink();
-            linkPool.push(link);
+            let head = null;
             for (let i = 1; i < chunk; i++) {
                 const l = new ReactiveLink();
-                linkPool.push(l);
-                l.nextFree = freeLinkHead;
-                freeLinkHead = l;
+                l.nextFree = head;
+                head = l;
             }
-            if (linkPool.length > currentLinkCapacity) {
+            freeLinkHead = head;   // a stack overflow up to here changes no pool state
+            linkPoolLen += chunk;
+            if (linkPoolLen > currentLinkCapacity) {
                 let doubled = currentLinkCapacity;
-                while (doubled < linkPool.length) doubled *= 2;
+                while (doubled < linkPoolLen) doubled *= 2;
                 // The `> maxLinkLimit` arm is provably unreachable, retained as a clamp.
                 // Proof: maxLinkLimit === initialLinkCapacity * 16, currentLinkCapacity is
                 // only ever assigned a power-of-2 multiple of that same initial capacity,
                 // so 16x is ON the doubling chain (m, 2m, 4m, 8m, 16m). The guard above
-                // (`linkPool.length >= maxLinkLimit -> CapacityError`) plus the chunk math
-                // (`chunk = limit - linkPool.length`) cap linkPool.length AT maxLinkLimit,
+                // (`linkPoolLen >= maxLinkLimit -> CapacityError`) plus the chunk math
+                // (`chunk = limit - linkPoolLen`) cap linkPoolLen AT maxLinkLimit,
                 // so `doubled` terminates at exactly 16m and can never exceed it.
                 /* c8 ignore next -- unreachable clamp; see proof above + COVERAGE-NOTES.md */
                 currentLinkCapacity = doubled > maxLinkLimit ? maxLinkLimit : doubled;
@@ -1262,7 +1274,7 @@ export function createRegistry(config) {
         // nodeSeq; the first one of an operation, in any registry, charges the shared budget (see tdOpen).
         if (tdWalks === 0) {
             tdSeq = nodeSeq;
-            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePoolLen; }
         }
         tdWalks++;
         tdOpen++;
@@ -1284,7 +1296,7 @@ export function createRegistry(config) {
     /**
      * DEAD AT ENTRY (1.6.2): take `node` out of service before any user code of its disposal runs.
      * The gen bump makes every handle stale; without its kind, QUEUED and COMPUTING bits no write
-     * queues it, no read runs it and allocateLink refuses it. FLAG_DYING is non-zero, so createNode,
+     * queues it, no read runs it and allocateLink refuses it. FLAG_DYING is non-zero, so node birth,
      * onCleanup and getOwner still accept the node as an owner: what it adopts now dies with it.
      * The old flags are parked in revertEpoch (the write paths read that field only behind a gen check).
      *
@@ -1451,15 +1463,13 @@ export function createRegistry(config) {
                 n.computeFn = undefined;
                 n.cleanupFn = undefined;
                 n.scheduler = undefined;
-                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one
+                n.schedulerThunk = undefined;  // drop the effect's closure (effect() builds a new one) or a signal's captured value
                 n.value = undefined;
                 n.equals = undefined;
                 n.tailSub = null;
                 n.owner = null;
                 n.revertEpoch = 0;
-                n.preBatchValue = undefined;
                 n.preBatchVersion = 0;
-                n.preBatchEvals = 0;   // FIX-R (A3, F5)
                 n.nextMark = null;   // markDownstreamInEval can leave a shadow mark
                 n.flags = 0;
                 n.gen = (n.gen + 1) | 0;   // again: a descriptor minted while the node was dying must not fit the slot's next resident
@@ -1507,21 +1517,22 @@ export function createRegistry(config) {
     function createNode(value, flags) {
         let node;
         // Miss path out of line (A1 r2): keeps createNode under TurboFan's 460-byte
-        // inlining limit so signal() / computed() / effect() inline it, as in 1.5.2.
-        if (freeNodeHead === null) node = nodeMiss();
-        else {
+        // inlining limit so effect() inlines it. signal(), computed(), signalBox() and computedBox()
+        // carry their own copy of the pop, writing only the fields their kind needs (LEDGER #135, #141):
+        // a change here goes there too.
+        if (freeNodeHead !== null) {
             node = freeNodeHead;
             freeNodeHead = node.nextFree;
             node.nextFree = null;
-        }
+        } else node = nodeMiss();
         activeNodes = (activeNodes + 1) | 0;
-        statTotalAllocations++;   // 1.4: every node acquired (pool pop or fresh build)
+        statTotalAllocations++;   // 1.4: every effect's node (pool pop or fresh build)
 
         // 1.2.3: Clean free-list invariant (Andrii's recommendation).
         //
-        // Every node leaving the pool is guaranteed-clean for the eight fields
-        // {headDep, tailDep, headSub, tailSub, revertEpoch, preBatchValue,
-        // preBatchVersion, preBatchEvals (FIX-R)}: teardown clears them on the recycle path, and the
+        // Every node leaving the pool is guaranteed-clean for the seven fields
+        // {headDep, tailDep, headSub, tailSub, revertEpoch, schedulerThunk,
+        // preBatchVersion}: teardown clears them on the recycle path, and the
         // ReactiveNode constructor initializes them to the same values on the
         // fresh-allocation path (chunked refill above). Re-writing them
         // here was defense against a state that cannot exist.
@@ -1586,26 +1597,39 @@ export function createRegistry(config) {
             node.nextFree = null;
             return node;
         }
-        if (policy === "throw" && nodePool.length >= currentNodesCapacity) throw new CapacityError("nodes", currentNodesCapacity);
+        if (policy === "throw" && nodePoolLen >= currentNodesCapacity) throw new CapacityError("nodes", currentNodesCapacity);
         // Incremental growth (P0): chunked construction on a free-list miss;
         // ledger doubles for stats() continuity. The effect queues are no
         // longer length-extended here: `arr.length = n` converts a PACKED
         // array to HOLEY permanently (a hidden flush-path tax); sequential
         // `arr[len++] = x` appends keep them packed and auto-grow. (markStack
         // is gone entirely as of 1.3.0's intrusive mark stack.)
-        let chunk = (policy === "throw") ? (currentNodesCapacity - nodePool.length) : 256;
+        let chunk = (policy === "throw") ? (currentNodesCapacity - nodePoolLen) : 256;
         if (chunk > 256) chunk = 256;
+        if (seg === null || segN + chunk > segCap) {
+            const cap = seg === null ? 256 : (segCap < 16384 ? segCap * 2 : 16384), left = currentNodesCapacity - nodePoolLen;
+            const s = new Array(policy === "throw" && left < cap ? left : cap);
+            nodePool.push(s);   // before `seg`: an overflow here must not leave a segment destroy() / reset() cannot reach
+            seg = s;
+            segCap = cap;
+            segN = 0;
+        }
+        const a = seg, b = segN;
         node = new ReactiveNode();
-        nodePool.push(node);
+        a[b] = node;
+        let head = freeNodeHead;
         for (let i = 1; i < chunk; i++) {
             const n = new ReactiveNode();
-            nodePool.push(n);
-            n.nextFree = freeNodeHead;
-            freeNodeHead = n;
+            a[b + i] = n;
+            n.nextFree = head;
+            head = n;
         }
-        if (nodePool.length > currentNodesCapacity) {
+        freeNodeHead = head;   // a stack overflow up to here leaves free nodes in slots the next miss fills again
+        segN = b + chunk;
+        nodePoolLen += chunk;
+        if (nodePoolLen > currentNodesCapacity) {
             let doubled = currentNodesCapacity;
-            while (doubled < nodePool.length) doubled *= 2;
+            while (doubled < nodePoolLen) doubled *= 2;
             currentNodesCapacity = doubled;
             statPoolGrowths++;   // 1.4: capacity ledger crossed
         }
@@ -1697,7 +1721,7 @@ export function createRegistry(config) {
         }
         if (tdWalks === 0) {   // open a teardown, see disposeNode
             tdSeq = nodeSeq;
-            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePoolLen; }
         }
         tdWalks++;
         tdOpen++;
@@ -2302,7 +2326,7 @@ export function createRegistry(config) {
     // inline: routing its own pre-walk through this helper measured slower (r2, mux).
     // D-H: refresh, not pull -- a dep's cached error is thrown by the body's read, never here.
     // F-b33-1: also true if node's markEpoch moved across the pull (a write reached this
-    // effect while the walk ran user code). `e !== 0`: createNode's recycle reset must not
+    // effect while the walk ran user code). `e !== 0`: a new node's recycle reset must not
     // mask the link compare.
     function pullMoved(link, dep, node) {
         const m = node.markEpoch;
@@ -2330,7 +2354,7 @@ export function createRegistry(config) {
     // FIX-R (A3, F5; D-AUD-3): checked at revert time, cold -- read.set / boxSet call it only after a set
     // back that equals the capture, so no body run pays for FIX-R. A set back must not revert while a
     // reader saw the intermediate value, or while a reader's stamp cannot be ordered against the capture
-    // (F4). With x = (evalVersion - preBatchEvals) | 0, the int32 serial distance of a current
+    // (F4). With x = (evalVersion - the signal's markEpoch) | 0, the int32 serial distance of a current
     // subscriber's stamp from the capture-time globalVersion, it is true iff some subscriber of `node`
     // is running now (FLAG_COMPUTING), or x > 0 (re-evaluated after the capture), or x <= -2^29 (a stamp
     // 2^29 or more versions behind the capture: computedRunTail's far-floor needs-run marker, about 2^30
@@ -2342,7 +2366,7 @@ export function createRegistry(config) {
     // many version bumps after the capture) aliases into the revert window. A body that does not read
     // `node` does not block it.
     function revertBlocked(node) {
-        const g0 = node.preBatchEvals;
+        const g0 = node.markEpoch;   // a signal's markEpoch: globalVersion at the capture
         for (let l = node.headSub; l !== null; l = l.nextSub) {
             const t = l.target, v = t.evalVersion, x = (v - g0) | 0;
             if ((t.flags & 8 /* FLAG_COMPUTING */) !== 0 || x > 0 || x <= -0x20000000 || v === 0) return true;
@@ -2591,9 +2615,9 @@ export function createRegistry(config) {
      * A never-evaluated node still runs its first body (body-first, firstRunCleanupC).
      * Throws only for a receiver that is not a computed (TypeError, #94) or on a cycle: the node
      * re-entered while computing, or (#42) `depth`,
-     * the pre-walk recursion depth (a Smi), past nodePool.length -- an acyclic dep
+     * the pre-walk recursion depth (a Smi), past nodePoolLen -- an acyclic dep
      * chain is never deeper than the pool, so a cyclic dep graph throws CycleError
-     * instead of overflowing the stack -- while nodePool.length is below the stack
+     * instead of overflowing the stack -- while nodePoolLen is below the stack
      * limit; a larger pool still overflows first (LEDGER #42 residual).
      *
      * Same gen-snapshot self-dispose guard as executeEffect -- see #141 fix.
@@ -2614,7 +2638,7 @@ export function createRegistry(config) {
         const savedGen = node.gen;   // once, before any user code (see executeEffect)
         let shouldRun = node.evalVersion === 0;
         if (!shouldRun) {
-            if (depth > nodePool.length) throwComputedCycle();   // #42: deeper than any acyclic chain
+            if (depth > nodePoolLen) throwComputedCycle();   // #42: deeper than any acyclic chain
             const markAtWalk = node.markEpoch;   // F-b33-1: a write during the walk moves it
             let link = node.headDep;
             const evalVer = node.evalVersion | 0;
@@ -2754,10 +2778,21 @@ export function createRegistry(config) {
      */
     function signal(initial, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(initial, 32 /* FLAG_SIGNAL */);
-        node.equals = equals;
-        node.version = globalVersion;
+        let fresh = freeNodeHead;
+        if (fresh !== null) { freeNodeHead = fresh.nextFree; fresh.nextFree = null; }
+        else fresh = nodeMiss();
+        activeNodes = (activeNodes + 1) | 0;
+        statTotalAllocations++;
+        fresh.value = initial;
+        fresh.flags = 32 /* FLAG_SIGNAL */;
+        fresh.evalVersion = 0;
+        fresh.markEpoch = 0;
+        fresh.id = nodeSeq; nodeSeq = (nodeSeq + 1) | 0;
+        fresh.equals = equals;
+        fresh.version = globalVersion;
         statSignals++;
+        {   // the captured variables are created after the node (LEDGER #135)
+        const node = fresh;
 
         // birthGen pinned at construction. The set/read closures check
         // `node.gen === birthGen` to detect stale handles after dispose +
@@ -2794,16 +2829,16 @@ export function createRegistry(config) {
             const eq = node.equals;
             if (eq && (eq(node.value, value) || node.gen !== birthGen)) return;   // equals may dispose this node (L-21)
             if (batchDepth > 0 && node.revertEpoch !== batchEpoch) {
-                node.preBatchValue = node.value;
+                node.schedulerThunk = node.value;   // a signal's schedulerThunk / markEpoch hold the capture (see ReactiveNode)
                 node.preBatchVersion = node.version;
-                node.preBatchEvals = globalVersion;   // FIX-R (A3, F5; D-AUD-3): globalVersion at the capture
+                node.markEpoch = globalVersion;   // FIX-R (A3, F5; D-AUD-3): globalVersion at the capture
                 node.revertEpoch = batchEpoch;
             }
             node.value = value;
             // FIX-R (A3, F5; D-AUD-3): revert only if no reader of this node saw the intermediate value
             // (else it would look current and never re-run); revertBlocked is the cold check, called last.
             if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq) {
-                const same = eq(node.preBatchValue, value);
+                const same = eq(node.schedulerThunk, value);
                 if (node.gen !== birthGen) return;
                 if (same && !revertBlocked(node)) {
                     node.version = node.preBatchVersion;
@@ -2822,6 +2857,7 @@ export function createRegistry(config) {
         read[NODE_GEN] = birthGen;
         if (mutationHook !== null) bornDead(node);
         return read;
+        }
     }
 
     /**
@@ -2838,10 +2874,28 @@ export function createRegistry(config) {
      */
     function computed(fn, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(undefined, 1 /* FLAG_COMPUTED */);
-        node.computeFn = fn;
-        node.equals = equals;
+        let fresh = freeNodeHead;
+        if (fresh !== null) { freeNodeHead = fresh.nextFree; fresh.nextFree = null; }
+        else fresh = nodeMiss();
+        activeNodes = (activeNodes + 1) | 0;
+        statTotalAllocations++;
+        fresh.value = undefined;
+        fresh.flags = 1 /* FLAG_COMPUTED */;
+        fresh.version = 0;
+        fresh.evalVersion = 0;
+        fresh.markEpoch = 0;
+        fresh.id = nodeSeq; nodeSeq = (nodeSeq + 1) | 0;
+        if (currentOwner !== null && currentOwner.flags !== 0) {   // adopted, as in createNode
+            fresh.owner = currentOwner;
+            fresh.nextOwned = currentOwner.firstOwned;
+            if (currentOwner.firstOwned !== null) currentOwner.firstOwned.prevOwned = fresh;
+            currentOwner.firstOwned = fresh;
+        }
+        fresh.computeFn = fn;
+        fresh.equals = equals;
         statComputeds++;
+        {   // the captured variables are created after the node (LEDGER #135)
+        const node = fresh;
 
         const birthGen = node.gen;
 
@@ -2876,6 +2930,7 @@ export function createRegistry(config) {
         read[NODE_GEN] = birthGen;
         if (mutationHook !== null) bornDead(node);
         return read;
+        }
     }
 
     // --- 1.5: signalBox / computedBox -- non-callable, allocation-light API ------
@@ -2924,16 +2979,17 @@ export function createRegistry(config) {
         if (node.gen !== this[NODE_GEN]) return;
         const eq = node.equals;
         if (eq && (eq(node.value, value) || node.gen !== this[NODE_GEN])) return;   // equals may dispose this node (L-21)
-        if (batchDepth > 0 && node.revertEpoch !== batchEpoch) {
-            node.preBatchValue = node.value;
+        // Signals only: box.set.call(effect) must not write the capture over the effect's scheduler thunk.
+        if (batchDepth > 0 && node.revertEpoch !== batchEpoch && (node.flags & 32 /* FLAG_SIGNAL */) !== 0) {
+            node.schedulerThunk = node.value;
             node.preBatchVersion = node.version;
-            node.preBatchEvals = globalVersion;   // FIX-R (A3, F5; D-AUD-3): globalVersion at the capture
+            node.markEpoch = globalVersion;   // FIX-R (A3, F5; D-AUD-3): globalVersion at the capture
             node.revertEpoch = batchEpoch;
         }
         node.value = value;
         // FIX-R (A3, F5): same guard as read.set.
         if (batchDepth > 0 && node.revertEpoch === batchEpoch && eq) {
-            const same = eq(node.preBatchValue, value);
+            const same = eq(node.schedulerThunk, value);
             if (node.gen !== this[NODE_GEN]) return;
             if (same && !revertBlocked(node)) {
                 node.version = node.preBatchVersion;
@@ -3017,7 +3073,16 @@ export function createRegistry(config) {
      */
     function signalBox(initial, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(initial, 160 /* FLAG_SIGNAL_BOX */);
+        let node = freeNodeHead;
+        if (node !== null) { freeNodeHead = node.nextFree; node.nextFree = null; }
+        else node = nodeMiss();
+        activeNodes = (activeNodes + 1) | 0;
+        statTotalAllocations++;
+        node.value = initial;
+        node.flags = 160 /* FLAG_SIGNAL_BOX */;
+        node.evalVersion = 0;
+        node.markEpoch = 0;
+        node.id = nodeSeq; nodeSeq = (nodeSeq + 1) | 0;
         node.equals = equals;
         node.version = globalVersion;
         statSignals++;
@@ -3043,7 +3108,23 @@ export function createRegistry(config) {
      */
     function computedBox(fn, opts) {
         const equals = (opts !== undefined && opts.equals !== undefined) ? opts.equals : OBJECT_IS;
-        const node = createNode(undefined, 129 /* FLAG_COMPUTED_BOX */);
+        let node = freeNodeHead;
+        if (node !== null) { freeNodeHead = node.nextFree; node.nextFree = null; }
+        else node = nodeMiss();
+        activeNodes = (activeNodes + 1) | 0;
+        statTotalAllocations++;
+        node.value = undefined;
+        node.flags = 129 /* FLAG_COMPUTED_BOX */;
+        node.version = 0;
+        node.evalVersion = 0;
+        node.markEpoch = 0;
+        node.id = nodeSeq; nodeSeq = (nodeSeq + 1) | 0;
+        if (currentOwner !== null && currentOwner.flags !== 0) {   // adopted, as in createNode
+            node.owner = currentOwner;
+            node.nextOwned = currentOwner.firstOwned;
+            if (currentOwner.firstOwned !== null) currentOwner.firstOwned.prevOwned = node;
+            currentOwner.firstOwned = node;
+        }
         node.computeFn = fn;
         node.equals = equals;
         statComputeds++;
@@ -3274,9 +3355,7 @@ export function createRegistry(config) {
         node.tailSub = null;
         node.owner = null;
         node.revertEpoch = 0;
-        node.preBatchValue = undefined;
         node.preBatchVersion = 0;
-        node.preBatchEvals = 0;
         node.nextMark = null;
         node.flags = 0;
         node.gen = (node.gen + 2) | 0;   // enterDeath's step + the epilogue's
@@ -3512,12 +3591,12 @@ export function createRegistry(config) {
             pooledLinks: currentLinkCapacity - activeLinks,
             linkPoolCapacity: currentLinkCapacity,
             nodePoolCapacity: currentNodesCapacity,
-            // 1.4.5 backport: TRUE pool population (nodePool.length / linkPool.length),
+            // 1.4.5 backport: TRUE pool population (objects built, nodePoolLen / linkPoolLen),
             // distinct from the *Capacity ledgers above. Under prealloc:"lazy" (or a
             // silently-flipped `prealloc` typo) population stays 0 while capacity reads
             // the ledger -- so a mis-set prealloc is now observable, not telemetry-blind.
-            nodePoolPopulation: nodePool.length,
-            linkPoolPopulation: linkPool.length,
+            nodePoolPopulation: nodePoolLen,
+            linkPoolPopulation: linkPoolLen,
             activeNodes,
             // 1.4: cumulative lifecycle counters (monotonic; zeroed by destroy(), kept by reset()).
             // Derive: allocationRate = deltatotalAllocations/deltat; poolReuseRate =
@@ -3550,56 +3629,60 @@ export function createRegistry(config) {
     function destroy() {
         const ns = notSettled();
         if (ns !== 0) throw new Error("[lite-signal] destroy: graph not settled (" + NOT_SETTLED_REASON[ns] + ")");
-        const nodeCount = nodePool.length;
-        for (let i = 0; i < nodeCount; i++) {
-            const n = nodePool[i];
-            n.value = undefined;
-            n.computeFn = undefined;
-            n.cleanupFn = undefined;
-            n.equals = undefined;
-            n.scheduler = undefined;
-            n.schedulerThunk = undefined;
-            n.flags = 0;
-            n.headDep = null;
-            n.tailDep = null;
-            n.headSub = null;
-            n.tailSub = null;
-            n.version = 0;
-            n.evalVersion = 0;
-            n.markEpoch = 0;
-            n.revertEpoch = 0;
-            n.preBatchValue = undefined;
-            n.preBatchVersion = 0;
-            n.preBatchEvals = 0;   // FIX-R (A3, F5)
+        for (let ci = 0; ci < nodePool.length; ci++) {
+            const ch = nodePool[ci];
+            for (let i = 0; i < ch.length; i++) {
+                const n = ch[i];
+                if (n === undefined) break;   // the segment's unused tail
+                n.value = undefined;
+                n.computeFn = undefined;
+                n.cleanupFn = undefined;
+                n.equals = undefined;
+                n.scheduler = undefined;
+                n.schedulerThunk = undefined;
+                n.flags = 0;
+                for (let l = n.headDep; l !== null;) {   // the links in use; the free ones follow below
+                    const x = l.nextDep;
+                    l.source = null;
+                    l.target = null;
+                    l.prevDep = null;
+                    l.nextDep = null;
+                    l.prevSub = null;
+                    l.nextSub = null;
+                    l = x;
+                }
+                n.headDep = null;
+                n.tailDep = null;
+                n.headSub = null;
+                n.tailSub = null;
+                n.version = 0;
+                n.evalVersion = 0;
+                n.markEpoch = 0;
+                n.revertEpoch = 0;
+                n.preBatchVersion = 0;
 
-            n.owner = null;
-            n.prevOwned = null;
-            n.nextOwned = null;
-            n.firstOwned = null;
-            n.nextMark = null;
+                n.owner = null;
+                n.prevOwned = null;
+                n.nextOwned = null;
+                n.firstOwned = null;
+                n.nextMark = null;
 
-            if (lifecycleCount !== 0) dropLifecycleHooks(n);   // LEDGER #40: drop the slot's observeObservers regs: a held stale handle retains none, lifecycleCount stays exact
-            n.gen = (n.gen + 1) | 0;
+                if (lifecycleCount !== 0) dropLifecycleHooks(n);   // LEDGER #40: drop the slot's observeObservers regs: a held stale handle retains none, lifecycleCount stays exact
+                n.gen = (n.gen + 1) | 0;
 
-            n.nextFree = null;   // C-RESET D-2: a held stale handle retains its own node, never the pool
+                n.nextFree = null;   // C-RESET D-2: a held stale handle retains its own node, never the pool
+            }
         }
         nodePool.length = 0;
+        nodePoolLen = 0;
+        seg = null;
+        segN = 0;
         freeNodeHead = null;
         effectQueueA.length = 0;
         effectQueueB.length = 0;
 
-        const linkCount = linkPool.length;
-        for (let i = 0; i < linkCount; i++) {
-            const l = linkPool[i];
-            l.source = null;
-            l.target = null;
-            l.prevDep = null;
-            l.nextDep = null;
-            l.prevSub = null;
-            l.nextSub = null;
-            l.nextFree = null;
-        }
-        linkPool.length = 0;
+        for (let l = freeLinkHead; l !== null;) { const x = l.nextFree; l.nextFree = null; l = x; }   // clean but for nextFree
+        linkPoolLen = 0;
         freeLinkHead = null;
         // Saved cursors of long-unwound frames (the guard proved cursorDepth === 0): trim the log back to
         // its 48 preallocated slots (shrinking keeps it packed), then null them.
@@ -3744,7 +3827,7 @@ export function createRegistry(config) {
     function resetRounds() {
         if (tdWalks === 0) {   // open a teardown, see disposeNode
             tdSeq = nodeSeq;
-            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePool.length; }
+            if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1; tdBudget = 500000 + nodePoolLen; }
         }
         tdWalks++;
         tdOpen++;
@@ -3780,21 +3863,30 @@ export function createRegistry(config) {
             // dying on no list. Here only dying nodes are left and none is parked, so each is such an orphan or
             // its owner: park the bottom of each cut chain (resuming it climbs to the rest; dyingHead entries stay
             // disjoint chains) and run the round. The marks go through nextFree. That field is null on every dying
-            // node off dyingHead: createNode / nodeMiss null it when they take a slot and finishDying when it pops one;
+            // node off dyingHead: every constructor and nodeMiss null it when they take a slot and finishDying when it pops one;
             // only a park writes it.
             // Pass 2 restores it. An overflow in either pass throws out of reset() and leaves only marks; a later
             // scan rewrites or clears them (a stale mark costs at most one counted round).
             if (activeNodes === dyingCount && dyingHead === null) {   // only dying nodes left, none parked
                 if (dyingCount === 0 || tdWalks !== 1) break;   // done, or an outer open walk's nodes (nested reset())
-                for (let i = nodePool.length - 1; i >= 0; i--) {   // 1: mark each dying owner of a node
-                    const d = nodePool[i], o = d.owner;
-                    if (o !== null && o.flags === 256 /* FLAG_DYING */) o.nextFree = d;
+                for (let ci = nodePool.length - 1; ci >= 0; ci--) {   // 1: mark each dying owner of a node
+                    const ch = nodePool[ci];
+                    for (let i = ch.length - 1; i >= 0; i--) {
+                        const d = ch[i];
+                        if (d === undefined) continue;   // the segment's unused tail
+                        const o = d.owner;
+                        if (o !== null && o.flags === 256 /* FLAG_DYING */) o.nextFree = d;
+                    }
                 }
-                for (let i = nodePool.length - 1; i >= 0; i--) {   // 2: park the unmarked (bottoms), unmark the rest
-                    const d = nodePool[i];
-                    if (d.flags === 256 /* FLAG_DYING */) {
-                        if (d.nextFree === null) { d.nextFree = dyingHead; dyingHead = d; }
-                        else d.nextFree = null;
+                for (let ci = nodePool.length - 1; ci >= 0; ci--) {   // 2: park the unmarked (bottoms), unmark the rest
+                    const ch = nodePool[ci];
+                    for (let i = ch.length - 1; i >= 0; i--) {
+                        const d = ch[i];
+                        if (d === undefined) continue;
+                        if (d.flags === 256 /* FLAG_DYING */) {
+                            if (d.nextFree === null) { d.nextFree = dyingHead; dyingHead = d; }
+                            else d.nextFree = null;
+                        }
                     }
                 }
             }
@@ -3816,13 +3908,17 @@ export function createRegistry(config) {
             }
             for (let p = 0; p < 3; p++) {
                 const kind = p === 0 ? 2 /* FLAG_EFFECT */ : (p === 1 ? 1 /* FLAG_COMPUTED */ : 32 /* FLAG_SIGNAL */);
-                for (let i = nodePool.length - 1; i >= 0; i--) {
-                    const n = nodePool[i];
-                    // A root, or a child still waiting under an owner that an outer walk is disposing.
-                    if ((n.flags & kind) !== 0 && (n.owner === null || n.owner.flags === 256 /* FLAG_DYING */)) {
-                        try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry: the node is still live
-                            // (or a throw that skipped teardown's catch: the node is an orphan, see ORPHANS above)
-                            if (errs === null) errs = [e]; else errs[errs.length] = e;
+                for (let ci = nodePool.length - 1; ci >= 0; ci--) {
+                    const ch = nodePool[ci];
+                    for (let i = ch.length - 1; i >= 0; i--) {
+                        const n = ch[i];
+                        if (n === undefined) continue;
+                        // A root, or a child still waiting under an owner that an outer walk is disposing.
+                        if ((n.flags & kind) !== 0 && (n.owner === null || n.owner.flags === 256 /* FLAG_DYING */)) {
+                            try { errs = teardown(n, errs); } catch (e) {   // overflow at the entry: the node is still live
+                                // (or a throw that skipped teardown's catch: the node is an orphan, see ORPHANS above)
+                                if (errs === null) errs = [e]; else errs[errs.length] = e;
+                            }
                         }
                     }
                 }
@@ -4006,13 +4102,15 @@ export function createRegistry(config) {
         // #53: a body that disposed its own node is still running, with no observer and no COMPUTING node left.
         if (cursorDepth !== 0) throw new Error("[lite-signal] snapshot: graph not settled (flush/batch/track in progress)");
         const out = [];
-        const poolLen = nodePool.length;
+        const flat = [];
+        for (let ci = 0; ci < nodePool.length; ci++) { const ch = nodePool[ci]; for (let i = 0; i < ch.length && ch[i] !== undefined; i++) flat.push(ch[i]); }
+        const poolLen = flat.length;
         // D-J: index every live node's subscriber list first (a dep's source may sit later in
         // the pool), so each dep link records its position there. Cold: one Map per snapshot.
         const subIdx = new Map();
         const ownIdx = new Map();   // D-J6: owned node -> its position in its owner's child list
         for (let i = 0; i < poolLen; i++) {
-            const n = nodePool[i];
+            const n = flat[i];
             if (n.flags === 0) continue;
             let k = 0;
             for (let l = n.headSub; l !== null; l = l.nextSub) subIdx.set(l, k++);
@@ -4021,7 +4119,7 @@ export function createRegistry(config) {
         }
         let linkTotal = 0, ownedTotal = 0;
         for (let i = 0; i < poolLen; i++) {
-            const n = nodePool[i];
+            const n = flat[i];
             if (n.flags === 0) continue;   // free / never-used slot
             // D-B (1.6.0): a body running under untrack() / createRoot() / runWithOwner() leaves
             // currentObserver null, so the guard above misses it -- but its node still carries
@@ -4083,7 +4181,7 @@ export function createRegistry(config) {
                 deps,
                 subPos,
                 evalVersion: n.evalVersion | 0,   // D-M: the freshness stamps restore copies back
-                markEpoch: n.markEpoch | 0
+                markEpoch: (n.flags & 32 /* FLAG_SIGNAL */) !== 0 ? 0 : n.markEpoch | 0   // a signal's holds a batch capture
             });
         }
         // D-J: every subscriber link is some live node's dep link, and vice versa.
@@ -4688,6 +4786,11 @@ export function createRegistry(config) {
         }
         return errs;
     }
+    // Pool bookkeeping, set at the top of createRegistry. Declared last (LEDGER #70).
+    var nodePoolLen;
+    var linkPoolLen;
+    var segN;     // slots of `seg` in use
+    var segCap;   // the size class of `seg`; its array is shorter when a "throw" registry has fewer nodes left to build
     // Private rehydration hook: reachable by restore() via REHYDRATE.get(fresh)
     // but held OFF the public object in a module-scope WeakMap, so a live
     // registry exposes no handle to its own rehydrate (invisible to

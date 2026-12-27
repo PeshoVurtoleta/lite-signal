@@ -11,8 +11,8 @@
  * derived sha256 and the rewrite list.
  *
  * Invariant (TASK 1): each world is a fresh registry, so a preset equals "N real ops whose nodes all died".
- * That holds for the node stamps because createNode resets version, evalVersion and markEpoch to 0 and
- * dispose resets revertEpoch / preBatchVersion to 0 on every allocation, so no stamp outlives its node; it
+ * That holds for the node stamps because every allocation (createNode; in the tree also signal, computed and the two
+ * boxes) resets version, evalVersion and markEpoch, dispose revertEpoch / preBatchVersion: no stamp outlives its node; it
  * holds for gen because a fresh-built slot preset to G is a slot whose gen was bumped G times (1.6.2: twice per
  * disposal, once per destroy(); gen is compared for equality only). The signed-distance order
  * invariant (`((a-b)|0) > 0`) is kept by construction: every stamp is assigned FROM the preset counter, so

@@ -1,6 +1,6 @@
 {
   "files": {
-    "Signal.js": "7e0b13786565205a12efe19219b1616e0a8f101020376d94a4918d7d279a03b2",
+    "Signal.js": "87834874fe6be2cf166c5abf424a103fa24f8099300cbd6d669cf297786060c5",
     "Watch.js": "e0cf8a8d6166debd685500cb7de0489fe0aebfaa22263bf240787f795a991509",
     "bench/soak/kinds.mjs": "d2aeeb73e5962873dd9d41f9891c76b4221125c42a965e4c0aadaefc9cc97411",
     "bench/soak/model.mjs": "84535c0345733e4f09e3390a14bf5191d854cf7f9cb544cad1d7a3e53c31568c",
@@ -27,7 +27,7 @@
     "bench/soak/wrap.mjs": "7279a0e5d2d58afa5c63558fe261747624b22a4e15488d6938626ff77adaf1d9",
     "bench/soak/wrap-repr.mjs": "6e21bc5be94ef62100e5d6c021e0d2d1e10365c22b35647968623249ee9e72e6",
     "bench/soak/wraprules.mjs": "b8e6cf7cd2d636f658c2fc7a2efe5b02e8ae8fd2d3094e5e4d655ae63cea0966",
-    "bench/soak/nearwrap.mjs": "cf5464da0f285868ffab8b5baafbd2d97fd16ca4a3a0eac8b76f331485361b4c",
+    "bench/soak/nearwrap.mjs": "3b98057b1a4368e32e7cb4f8afd0a81deb77ddfe7f7e50bbd895c7cc520fe139",
     "bench/soak/kernel.mjs": "3bb9579913398d9c8946eef8785612647fb8838e60917181c54c0c1cfca85e75",
     "bench/torture/helpers/spin.mjs": "5823cad2d38c2ac9831631f4d774c2ae1ca4a0b5eab78cf06885ce0e1d970c6c",
     "bench/soak/adapters/lite.mjs": "58cdedc115c0cac523b852f650e1207b3eee40103f0d29da19b54620dec1aaeb",

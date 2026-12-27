@@ -125,14 +125,14 @@ export interface RegistryStats {
     /** Node-pool capacity ledger. Doubles under the `"grow"` policy; under `"lazy"`
      *  prealloc it may exceed the count of physically constructed nodes. */
     nodePoolCapacity: number;
-    /** TRUE node-pool population: the number of `ReactiveNode`s physically constructed
-     *  (`nodePool.length`), distinct from the `nodePoolCapacity` ledger. Under
+    /** TRUE node-pool population: the number of `ReactiveNode`s physically constructed,
+     *  distinct from the `nodePoolCapacity` ledger. Under
      *  `prealloc:"lazy"` (or a silently-flipped `prealloc` typo) this stays 0 until
      *  first demand while capacity reads the ledger -- so a mis-set `prealloc` is
      *  observable here rather than telemetry-blind. Added in the 1.4.5 backport. */
     nodePoolPopulation: number;
-    /** TRUE link-pool population: the number of `ReactiveLink`s physically constructed
-     *  (`linkPool.length`), distinct from the `linkPoolCapacity` ledger. Added in the
+    /** TRUE link-pool population: the number of `ReactiveLink`s physically constructed,
+     *  distinct from the `linkPoolCapacity` ledger. Added in the
      *  1.4.5 backport. */
     linkPoolPopulation: number;
     /** Number of nodes currently allocated (signals + computeds + alive effects). */

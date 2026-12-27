@@ -17,7 +17,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { CHARGES, CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
+import { CHARGES, CYCLE, EM_DEPTH, K as REAL, LOW_LIMIT, OVERRIDE, POOL_LEN, REAL_LIMIT, TEXT, em, grow, live, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
 const LOW_TEXT = lowered(TEXT), LOW = await load(LOW_TEXT);
 const CHECK_CHILD = "((tdBudget - x) | 0) < 0) { mute = c;", CHECK_TOP = "((tdBudget - x) | 0) < 0) mute = n;";
@@ -1568,7 +1568,7 @@ if (!OVERRIDE) {
         ["no limit for a node disposed directly", (t) => rep(t, CHECK_TOP, "false) mute = n;"), ["budget-sum-flush"]],
         [
             "pool length not in the budget",
-            (t) => rep(t, "tdBudget = 5000 + nodePool.length;", "tdBudget = 5000;", CHARGES),   // every charge site (3; 4 on 51f142ea with leafDispose's prologue)
+            (t) => rep(t, "tdBudget = 5000 + " + POOL_LEN + ";", "tdBudget = 5000;", CHARGES),   // every charge site (3; 4 on 51f142ea with leafDispose's prologue)
             ["program one_for_one", "edge: B new nodes pass"]
         ],
         ["one off", (t) => rep(t, CHECK_CHILD, "((tdBudget - x) | 0) <= 0) { mute = c;"), ["edge: B new nodes pass", "program dispose"]],

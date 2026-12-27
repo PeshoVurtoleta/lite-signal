@@ -8,6 +8,7 @@
 // b245 (XA6 B1, PLAN-XA6 TASKS 1-3): 3b bound 600000 -> 100000 with an in-row 29731ff9 bytes control and a heap-snapshot lane
 // (fixtures/b123/snap3b-child.mjs) with an in-row MU-NONULLLOOP control; new rows 3c (M11 SS-NULL, coded) and 1p (M12 MU-NONULLCHK reach +
 // EQUIVALENT witness), inputs in fixtures/b123/xa6.mjs; the 1g note records M-DESTROY-NOFIXLEN (M13) as EQUIVALENT (notSettled).
+// land163 (2026-12-27, engine 87834874): 3b measures the trim against head's own no-trim copy; its bound against the fixture is re-measured (100000 -> 1930000).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, existsSync } from "node:fs";
@@ -533,32 +534,43 @@ describe("b219 STEP B rows (kill the ruled sweep survivors)", () => {
     });
     // 3b (A-b219-3, destroy-L3242 CMP-1 / -3 / -4, DEL-1, DEL-2, LOG-1; b245 XA6 TASK 2 = PLAN-XA6 A2 / A3): destroy() releases the logged links.
     // gc-child mode destroy: a registry logs 10,000 drop entries (30,000 slots), destroy(), the api is held, gc: retained bytes (heapUsed after minus
-    // heapUsed before building; negative = the pools were released). B0 measured (b245, node v26.8.2 darwin-arm64, --expose-gc --single-threaded
-    // --max-old-space-size=512, 3 runs per build, untimed; .handoff/b245/xa6/probe/g.json): head a7202c9b retains 4,592 B more than the da5ddb86
-    // fixture (no log), 3 of 3; the XA1 frozen build 29731ff9 (destroy() nulls but does not trim: the grown 30,000-slot fixLog array stays)
-    // 275,048 / 275,120 / 275,048 B more. Bound: head - fixture < 100,000 B (< 10 B per logged entry); in-row must-fail: 29731ff9 - fixture >= 200,000 B.
-    // The bytes lane is blind to MU-NONULLLOOP (drop destroy()'s null loop: 752 B more than head, 3 of 3, far under the bound): after the trim the
+    // heapUsed before building; negative = the pools were released). Three bytes asserts (land163, 2026-12-27, darwin-arm64, --expose-gc
+    // --single-threaded --max-old-space-size=512, 3 runs per build and node, spread 0..72 B; node v26.8.2 / v24.15.0 / v22.23.4):
+    // (1) Trim: head's own no-trim copy (destroy()'s `fixLog.length = 48;` removed, count-checked) minus head >= 200,000 B. Measured on 87834874
+    // 270,696 / 270,656 / 270,656 B (the grown 30,000-slot fixLog backing store), on the engine before it (7e0b1378) 270,664..270,768 B.
+    // (2) Leak bound for the rest of destroy(): head - fixture < 1,930,000 B. Both sides of (1) carry a leak that is not the trim, so (1) cannot see it.
+    // Measured 1,835,952 / 1,836,520 / 1,834,200 B on 87834874 (margin 93,480 B at the worst) and -1,560 / -1,096 / -3,144 B on 7e0b1378. The
+    // offset is the start, not a leak: the JS heap before the build is 1,988,984 B lower on 87834874 than on the fixture (createRegistry() alone
+    // 1,998,784 B lower), after destroy() 147,848 B lower (node v26.8.2). An engine that starts smaller again moves this number: re-measure it with
+    // both ends printed before moving the bound. Without the trim head reads 2,106,648 / 2,107,176 / 2,104,856 B, >= 174,856 B over the bound: (2) reds.
+    // (3) Control of the instrument: 29731ff9 (destroy() nulls but does not trim) - fixture >= 200,000 B. Measured 275,048..275,160 B.
+    // The bytes lane is blind to MU-NONULLLOOP (drop destroy()'s null loop: 792..864 B more than head on 87834874, far under the bound): after the trim the
     // 48 kept slots still hold up to 16 logged links (48 slots / 3 per entry). Its tooth is the snapshot lane (fixtures/b123/snap3b-child.mjs: the
     // same shape, then a node:v8 heap snapshot; exit 3 without --single-threaded / --expose-gc, exit 4 on a parse / count failure): the live
-    // ReactiveLink / ReactiveNode objects on head equal the fixture's (B0: 4096 / 11028 on both, 3 of 3 = the import-time pools, so the assert is
+    // ReactiveLink / ReactiveNode objects on head equal the fixture's (4096 / 11028 on both = the import-time pools, so the assert is
     // relative, never an absolute 0); in-row control MU-NONULLLOOP (count-checked removal of the null loop from the engine text) holds >= 16 more
-    // ReactiveLink (B0: +16 exactly, 3 of 3). (Comparing against the fixture, not a staged copy of the engine under test, keeps the row independent
+    // ReactiveLink (+16 exactly). (Comparing against the fixture, not a staged copy of the engine under test, keeps the row independent
     // of mutants that change what is logged: those are ruled behaviourally inert, A-b219-5.)
-    it("3b destroy releases the logged links: 10,000 logged entries, destroy(), api held: head retains < 100000 B more than the da5ddb86 fixture (must-fail 29731ff9 >= 200000 B more); heap snapshot ReactiveLink / ReactiveNode counts equal the fixture's (must-fail MU-NONULLLOOP >= 16 more links)", (t) => {
+    it("3b destroy releases the logged links: 10,000 logged entries, destroy(), api held: head's own no-trim copy retains >= 200000 B more than head; head retains < 1930000 B more than the da5ddb86 fixture (control 29731ff9 >= 200000 B more); heap snapshot ReactiveLink / ReactiveNode counts equal the fixture's (must-fail MU-NONULLLOOP >= 16 more links)", (t) => {
         const FL = ["--expose-gc", "--single-threaded", "--max-old-space-size=512"];
         const F29 = join(HERE, "fixtures", "Signal-29731ff9.js"), SNAP = join(HERE, "fixtures", "b123", "snap3b-child.mjs");
         assert.equal(s8(F29), "29731ff9", "control fixture Signal-29731ff9.js sha256/8");
+        const text = readFileSync(ENG, "utf8");
+        const NL = "        for (let i = 0; i < fixLog.length; i++) fixLog[i] = null;\n", TRIM = "        fixLog.length = 48;\n" + NL;
         const h = child([GCCH, stageEng(), "0", "destroy"], FL), f = child([GCCH, stageFix(), "0", "destroy"], FL), x = child([GCCH, stage(F29, readFileSync(F29, "utf8"), FIXW), "0", "destroy"], FL);
         t.diagnostic("retained head " + h.retained + " fixture " + f.retained + " 29731ff9 " + x.retained + " (head - fixture " + (h.retained - f.retained) + ", 29731ff9 - fixture " + (x.retained - f.retained) + ")");
         assert.deepEqual([h.destroy, f.destroy, x.destroy], ["ok", "ok", "ok"], "destroy() head / fixture / 29731ff9");
-        assert.ok(h.retained - f.retained < 100000, "head retained " + h.retained + " vs fixture " + f.retained + " (diff " + (h.retained - f.retained) + ")");
+        assert.ok(h.retained - f.retained < 1930000, "head retained " + h.retained + " vs fixture " + f.retained + " (diff " + (h.retained - f.retained) + ", bound 1930000): destroy() keeps more than it did (the trim or a pool)");
+        assert.equal(text.split(TRIM).length - 1, 1, "no-trim anchor (destroy()'s `fixLog.length = 48;` right before its null loop): exactly 1 match; 0 = destroy() of the engine under test does not trim the log");
+        const nt = child([GCCH, stageEng(text.replace(TRIM, () => NL)), "0", "destroy"], FL);
+        t.diagnostic("retained head without its trim " + nt.retained + " (more than head: " + (nt.retained - h.retained) + ")");
+        assert.equal(nt.destroy, "ok", "destroy() no-trim copy");
+        assert.ok(nt.retained - h.retained >= 200000, "no-trim copy retained " + nt.retained + " vs head " + h.retained + " (diff " + (nt.retained - h.retained) + ", needs >= 200000)");
         assert.ok(x.retained - f.retained >= 200000, "must-fail control 29731ff9 (no trim) retained " + x.retained + " vs fixture " + f.retained + " (diff " + (x.retained - f.retained) + ")");
         const sh = child([SNAP, stageEng()], FL), sf = child([SNAP, stageFix()], FL);
         t.diagnostic("snapshot ReactiveLink / ReactiveNode head " + sh.ReactiveLink + " / " + sh.ReactiveNode + " fixture " + sf.ReactiveLink + " / " + sf.ReactiveNode);
         assert.deepEqual([sh.destroy, sf.destroy], ["ok", "ok"], "snapshot child destroy() head / fixture");
         assert.deepEqual([sh.ReactiveLink, sh.ReactiveNode], [sf.ReactiveLink, sf.ReactiveNode], "live ReactiveLink / ReactiveNode after destroy(): head vs fixture");
-        const NL = "        for (let i = 0; i < fixLog.length; i++) fixLog[i] = null;\n";
-        const text = readFileSync(ENG, "utf8");
         assert.equal(text.split(NL).length - 1, 1, "MU-NONULLLOOP anchor (destroy()'s null loop): exactly 1 match");
         const sm = child([SNAP, stageEng(text.replace(NL, () => ""))], FL);
         t.diagnostic("snapshot MU-NONULLLOOP " + sm.ReactiveLink + " / " + sm.ReactiveNode);

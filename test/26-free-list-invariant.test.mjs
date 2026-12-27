@@ -3,7 +3,7 @@
 // 1.2.2 removes redundant field-writes from createNode that defended against
 // state that cannot exist on a clean free-list. The audit claim is:
 //   - 7 graph/batch fields (headDep, tailDep, headSub, tailSub, revertEpoch,
-//     preBatchValue, preBatchVersion) and
+//     schedulerThunk (a signal keeps its pre-batch value there), preBatchVersion) and
 //   - 4 owner-tree fields (owner, prevOwned, nextOwned, firstOwned)
 // are guaranteed-null/zero on every node leaving the pool, because both
 // teardown paths (disposeNode direct, runCleanup parent cascade) null them
@@ -62,7 +62,7 @@ describe("1.2.2 free-list invariant: graph/batch fields clean on recycle", () =>
         assert.equal(node.headSub, null, "headSub must be null on a freshly-allocated node");
         assert.equal(node.tailSub, null, "tailSub must be null on a freshly-allocated node");
         assert.equal(node.revertEpoch, 0, "revertEpoch must be 0 on a freshly-allocated node");
-        assert.equal(node.preBatchValue, undefined, "preBatchValue must be undefined on a freshly-allocated node");
+        assert.equal(node.schedulerThunk, undefined, "schedulerThunk must be undefined on a freshly-allocated node");
         assert.equal(node.preBatchVersion, 0, "preBatchVersion must be 0 on a freshly-allocated node");
     });
 
@@ -104,7 +104,7 @@ describe("1.2.2 free-list invariant: graph/batch fields clean on recycle", () =>
             c();
             r.dispose(c); r.dispose(s);
         }
-        // 2) Batched writes touch preBatchValue/preBatchVersion/revertEpoch
+        // 2) Batched writes touch schedulerThunk (a signal's pre-batch value)/preBatchVersion/revertEpoch
         const sb = r.signal(0);
         for (let i = 0; i < 16; i++) r.batch(() => { sb.set(i); sb.set(i + 1); });
         r.dispose(sb);
@@ -123,7 +123,7 @@ describe("1.2.2 free-list invariant: graph/batch fields clean on recycle", () =>
             assert.equal(n.headSub, null);
             assert.equal(n.tailSub, null);
             assert.equal(n.revertEpoch, 0);
-            assert.equal(n.preBatchValue, undefined);
+            assert.equal(n.schedulerThunk, undefined);
             assert.equal(n.preBatchVersion, 0);
             assert.equal(n.owner, null);
             assert.equal(n.prevOwned, null);

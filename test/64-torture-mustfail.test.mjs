@@ -103,8 +103,8 @@ const MUTANTS = {
     lslow: [['                    l.nextFree = freeLinkHead;\n                    freeLinkHead = l;\n',
         '                    if ((statTotalDisposals % 1000) !== 999) { l.nextFree = freeLinkHead;\n' +
             '                    freeLinkHead = l; }\n']],
-    val: [['                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one\n                n.value = undefined;\n',
-        '                n.schedulerThunk = undefined;  // drop closure; effect() builds a new one\n']],
+    val: [['                n.schedulerThunk = undefined;  // drop the effect\'s closure (effect() builds a new one) or a signal\'s captured value\n                n.value = undefined;\n',
+        '                n.schedulerThunk = undefined;  // drop the effect\'s closure (effect() builds a new one) or a signal\'s captured value\n']],
     // b72 recipe (.handoff/b72-evidence/t64/teeth.mjs); rate 1 per 20 calls since b123.
     aset: [[A_SET, '            ' + LEAK + A_SET]],
     aun: [[A_UN, A_UN + '        ' + LEAK]],

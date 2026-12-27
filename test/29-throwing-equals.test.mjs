@@ -59,7 +59,7 @@ describe("throwing equals (a): signal set pre-check", () => {
 
 describe("throwing equals (b): batch revert check", () => {
     // Set X then set back to the original value inside one batch. The revert
-    // check at :1103 compares preBatchValue against the value on the SECOND set.
+    // check (site (b)) compares the captured value against the value on the SECOND set.
     // We craft equals to throw ONLY on that specific comparison (both operands
     // are the sentinel), so the pre-check at :1096 never throws.
     const POISON = { tag: "poison" };

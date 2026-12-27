@@ -1,7 +1,7 @@
 // 82-f5-fixr.test.mjs -- A3 FIX-R (DIV-F5 / LEDGER #36), burst 107/108 batch B2; AUD-E2 (D-AUD-3, D-AUD-4) re-pin.
 // F5: a pre-batch revert (set(x); ...; set(back)) must not restore the old version when a body (computed / effect
 // recompute) that DIRECTLY subscribes to s ran between the capture and the revert -- that body saw the intermediate value.
-// AUD-E2: the hot per-body counter is gone. The capture stores globalVersion (preBatchEvals); the revert is blocked iff a
+// AUD-E2: the hot per-body counter is gone. The capture stores globalVersion (the signal's markEpoch); the revert is blocked iff a
 // direct subscriber of s is mid-run (FLAG_COMPUTING) or has an evalVersion past that capture (cold revertBlocked).
 // INDEPENDENT ORACLE: PLAN-A3 ASSERTIONS A1-A4 + ADDENDUM 1-3, PLAN-AUD-E2 TASKS 4-5 / ASSERTIONS A2 A4. Expected values are
 // derived from the semantics (what a reader of s at batch close must see), never from a kernel run (R6b and the 8-direct-
@@ -172,11 +172,11 @@ describe('A5 SRC-PIN REGRESSION (AUD-E2): the hot body-run counter is gone', () 
         assert.equal(countOf('function NO_BODY() {}'), 1);
         assert.equal(countOf('function fireRecompute('), 1);
     });
-    it('`revertBlocked(node)` has exactly 2 call sites (read.set, boxSet) plus its definition; the capture `preBatchEvals = globalVersion` appears exactly 2 times', () => {
+    it('`revertBlocked(node)` has exactly 2 call sites (read.set, boxSet) plus its definition; the capture assignment `node.markEpoch = globalVersion;` appears exactly 2 times', () => {
         assert.equal(countOf('!revertBlocked(node)'), 2);
         assert.equal((SRC.match(/\brevertBlocked\(/g) || []).length, 3, 'definition + 2 calls');
         assert.equal(countOf('function revertBlocked(node)'), 1);
-        assert.equal(countOf('preBatchEvals = globalVersion'), 2);
+        assert.equal(countOf('node.markEpoch = globalVersion;'), 2);
     });
 });
 

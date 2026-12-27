@@ -94,7 +94,7 @@ already covered by `24-signalbox`; only the computed-box and update paths were o
 initialLinkCapacity * 16`, and `currentLinkCapacity` is only ever a power-of-2
 multiple of that same initial capacity, so `16m` sits *on* the doubling chain
 (`m, 2m, 4m, 8m, 16m`). The `CapacityError` guard plus the chunk math cap
-`linkPool.length` at `maxLinkLimit`, so `doubled` terminates at exactly `16m`.
+`linkPoolLen` at `maxLinkLimit`, so `doubled` terminates at exactly `16m`.
 Forcing it throws `CapacityError` instead.
 
 **1399** — `if (batchEpoch === 0) batchEpoch = 1`. `batchEpoch` is bumped only in

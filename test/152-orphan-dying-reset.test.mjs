@@ -18,7 +18,7 @@
  *   R4 the CI signature (no dispose; the plant fires inside reset()), R5 a nested reset() leaves the outer walk's dying nodes alone,
  *   R7 plain resets, A2 an orphan whose owner is a FREE pool slot,
  *   R9 retention (needs --expose-gc), R6 an overflow inside the scan, R10 a bottom parked by teardown's catch,
- *   R11 a dying child in pool slot 0, then the mutant section. R8 (a GC budget) was dropped (see R9).
+ *   R11 a dying child in pool slot 0, R12 / R13 the shapes 1 and 2 in a segment with unused slots, R14 an orphan pair in two segments, then the mutant section. R8 (a GC budget) was dropped (see R9).
  *
  * LS_ENGINE=<absolute Signal.js> runs these rows on another build (kit.mjs prints it). On the builds before the fix R1-R4, A2, R9 and R11
  * are red by design and record the old tuples (3c4f590e and 2e533b81). R6 and the mutant section are skipped under LS_ENGINE: their
@@ -43,11 +43,15 @@ const MUTANTS = [
     { name: "M-DC0", rows: ["R7"], from: "if (dyingCount === 0 || tdWalks !== 1) break;", to: "if (tdWalks !== 1) break;" },
     { name: "M-ALLPARK", rows: ["R2", "R3"], from: "if (d.nextFree === null) { d.nextFree = dyingHead; dyingHead = d; } else d.nextFree = null;", to: "{ d.nextFree = dyingHead; dyingHead = d; }" },
     { name: "M-NOUNMARK", rows: ["R3"], from: "else d.nextFree = null;", to: "" },
-    { name: "M-P2ANY", rows: ["R1"], from: "const d = nodePool[i]; if (d.flags === 256 /* FLAG_DYING */) {", to: "const d = nodePool[i]; if (true) {" },
+    { name: "M-P1TAIL", rows: ["R13"], from: "if (d === undefined) continue;   // the segment's unused tail const o = d.owner;", to: "if (d === undefined) break; const o = d.owner;" },
+    { name: "M-P2TAIL", rows: ["R12"], from: "if (d === undefined) continue; if (d.flags === 256 /* FLAG_DYING */) {", to: "if (d === undefined) break; if (d.flags === 256 /* FLAG_DYING */) {" },
+    { name: "M-P2ANY", rows: ["R1"], from: "const d = ch[i]; if (d === undefined) continue; if (d.flags === 256 /* FLAG_DYING */) {", to: "const d = ch[i]; if (d === undefined) continue; if (true) {" },
     { name: "M-NULLOWN", rows: ["R1"], from: "if (o !== null && o.flags === 256 /* FLAG_DYING */) o.nextFree = d;", to: "if (o.flags === 256 /* FLAG_DYING */) o.nextFree = d;" },
     { name: "M-NOHEAD", rows: ["R10"], timeout: 15000, from: "if (activeNodes === dyingCount && dyingHead === null) {", to: "if (activeNodes === dyingCount) {" },
     { name: "M-MARKANY", rows: ["A2"], from: "if (o !== null && o.flags === 256 /* FLAG_DYING */) o.nextFree = d;", to: "if (o !== null) o.nextFree = d;" },
-    { name: "M-P1SLOT0", rows: ["R11"], from: "for (let i = nodePool.length - 1; i >= 0; i--) {   // 1: mark each dying owner of a node", to: "for (let i = nodePool.length - 1; i > 0; i--) {   // 1: mark each dying owner of a node" }
+    { name: "M-P1SLOT0", rows: ["R11"], from: "for (let i = ch.length - 1; i >= 0; i--) { const d = ch[i]; if (d === undefined) continue;   // the segment's unused tail", to: "for (let i = ch.length - 1; i > 0; i--) { const d = ch[i]; if (d === undefined) continue;   // the segment's unused tail" },
+    { name: "M-P1LASTSEG", rows: ["R14"], from: "ci >= 0; ci--) {   // 1: mark", to: "ci >= nodePool.length - 1; ci--) {   // 1: mark" },
+    { name: "M-P2LASTSEG", rows: ["R14"], from: "ci >= 0; ci--) {   // 2: park", to: "ci >= nodePool.length - 1; ci--) {   // 2: park" }
 ];
 
 // ---- the plant ------------------------------------------------------------------------------------------------------------------------------
@@ -91,8 +95,8 @@ function settle(r) {
 
 // ---- R1 .. R3: orphans made by dispose() ----------------------------------------------------------------------------------------------------
 // R1 (shape 1): effect E with one cleanup, postCleanup k=0, dispose(E): E ends dying on no list
-const R1f = (M) => {
-    const r = grow(M), log = [], d0 = r.stats().totalDisposals;
+const R1f = (M, mk = grow) => {
+    const r = mk(M), log = [], d0 = r.stats().totalDisposals;
     const e = r.effect(() => { r.onCleanup(() => { log.push("E"); }); });
     const pe = PTR(e);
     arm("postCleanup", 0);
@@ -103,8 +107,8 @@ const R1f = (M) => {
 };
 const R1 = memo(() => R1f(S));
 // R2 (shape 2): T owns C, descend k=0: T and C dying, C's owner is T, nothing parked
-const R2f = (M) => {
-    const r = grow(M), log = [], d0 = r.stats().totalDisposals;
+const R2f = (M, mk = grow) => {
+    const r = mk(M), log = [], d0 = r.stats().totalDisposals;
     let c;
     const t = r.effect(() => {
         r.onCleanup(() => { log.push("T"); });
@@ -240,6 +244,45 @@ describe("fix171 R11: a dying child in pool slot 0 under a dying owner is recove
     });
 });
 
+// ---- R12, R13: unused slots -----------------------------------------------------------------------------------------------------------------
+// R1's and R2's programs in a lazy pool whose last segment is half full (256 of 512 slots, 300 signals): both scans walk a segment from its
+// end, so they meet its unused slots before its nodes.
+const halfFull = (M) => {
+    const r = M.createRegistry({ onCapacityExceeded: "grow", maxNodes: 1024, maxLinks: 4096, prealloc: "lazy" });
+    for (let i = 0; i < 300; i++) r.signal(i);
+    assert.equal(r.stats().nodePoolPopulation, 512);
+    return r;
+};
+const R12f = (M) => R1f(M, halfFull), R13f = (M) => R2f(M, halfFull);
+describe("R12, R13: orphans in a segment with unused slots are recovered", () => {
+    it("R12 shape 1: tuple", () => same(R12f(S).tuple, ["THROW ORPHAN-PLANT", 1, "301/0", "ok", "0/0", "ok", "0/0", "E", 301], "R12"));
+    it("R13 shape 2: tuple (C is resumed before T)", () => same(R13f(S).tuple, ["THROW ORPHAN-PLANT", 1, "302/0", "ok", "0/0", "ok", "0/0", "CT", 302], "R13"));
+});
+// ---- R14: a dying child in the first segment, its dying owner in the last (both scans must walk every segment) ------------------------------
+const R14f = (M) => {
+    const r = M.createRegistry({ onCapacityExceeded: "grow", maxNodes: 1024, maxLinks: 4096, prealloc: "lazy" }), log = [], hs = [];
+    for (let i = 0; i < 300; i++) hs.push(r.signal(i));
+    const lo = PTR(hs[10]), hi = PTR(hs[290]);   // segment 1 (256 slots), segment 2
+    r.dispose(hs[10]); r.dispose(hs[290]);   // the owner takes the slot freed last
+    let c;
+    const t = r.effect(() => {
+        r.onCleanup(() => { log.push("T"); });
+        c = r.effect(() => { r.onCleanup(() => { log.push("C"); }); });
+    });
+    const slots = [PTR(t) === hi, PTR(c) === lo];
+    arm("descend", 0);
+    const d = tr(() => r.dispose(t)), hits = disarm(), l0 = live(r);
+    const a = tr(() => r.reset()), la = live(r), b = tr(() => r.reset()), lb = live(r);
+    return { slots, tuple: [d, hits, l0, a, la, b, lb, log.join("")] };
+};
+describe("R14: an orphan pair across two pool segments is recovered", () => {
+    it("R14 layout, then the tuple", () => {
+        const x = R14f(S);
+        same(x.slots, [true, true], "R14 layout");
+        same(x.tuple, ["THROW ORPHAN-PLANT", 1, "300/0", "ok", "0/0", "ok", "0/0", "CT"], "R14");
+    });
+});
+
 // ---- R5: nested reset() ---------------------------------------------------------------------------------------------------------------------
 // computed c owns effect P, P owns effect C. s.set(1); c() re-runs c, which disposes P: C's cleanup (first) calls reset() from inside the
 // outer walk (tdWalks 2): it must not recover the outer walk's dying nodes (they are no orphans). The body creates P only once, so the dead
@@ -355,7 +398,7 @@ describe("fix171 R9 retention: a recovered orphan's body is collected", () => {
 // ---- R6: the scan itself overflows (fixed engine only: the anchors are the landed hunk) -------------------------------------------------------
 // R3's orphan chain, then scanPark / scanMark k=0 throws a RangeError at the top of a pass loop body: reset() 1 throws it with the nodes
 // still live; reset() 2 rescans (stale marks are rewritten) and recovers everything, cleanups in the order C, B, A.
-const SCAN_MARK = "const d = nodePool[i], o = d.owner;", SCAN_PARK = "const d = nodePool[i]; if (d.flags === 256 /* FLAG_DYING */) {";
+const SCAN_MARK = "const o = d.owner; if (o !== null && o.flags === 256", SCAN_PARK = "const d = ch[i]; if (d === undefined) continue; if (d.flags === 256 /* FLAG_DYING */) {";
 const R6f = (M, site) => {
     const r = grow(M), log = [];
     let b, c;
@@ -374,7 +417,7 @@ const R6f = (M, site) => {
     return [d, h0, x, lx, h1, y, ly, log.join(""), z, lz];
 };
 let M6 = null;
-if (!OVERRIDE && !CHILD) M6 = await load(rep(rep(stage(), SCAN_MARK, 'globalThis.__lsOrphan.at("scanMark"); ' + SCAN_MARK), SCAN_PARK, 'const d = nodePool[i]; globalThis.__lsOrphan.at("scanPark"); if (d.flags === 256 /* FLAG_DYING */) {'));
+if (!OVERRIDE && !CHILD) M6 = await load(rep(rep(stage(), SCAN_MARK, 'globalThis.__lsOrphan.at("scanMark"); ' + SCAN_MARK), SCAN_PARK, 'const d = ch[i]; if (d === undefined) continue; globalThis.__lsOrphan.at("scanPark"); if (d.flags === 256 /* FLAG_DYING */) {'));
 else if (!CHILD) console.log("# fix171 R6 skipped (LS_ENGINE): the scan anchors belong to the fixed engine");
 describe("fix171 R6: an overflow inside the scan leaves reset() retryable", () => {
     for (const site of ["scanMark", "scanPark"])
@@ -389,7 +432,7 @@ describe("fix171 R6: an overflow inside the scan leaves reset() retryable", () =
 // the landed hunk's text.
 const ALL = (M) => {
     const out = {};
-    for (const [k, f] of Object.entries({ R1: R1f, R2: R2f, R3: R3f, R4: R4f, R5: R5f, R7: R7f, A2: A2f, R10: R10f, R11: R11f })) {
+    for (const [k, f] of Object.entries({ R1: R1f, R2: R2f, R3: R3f, R4: R4f, R5: R5f, R7: R7f, A2: A2f, R10: R10f, R11: R11f, R12: R12f, R13: R13f, R14: R14f })) {
         try { out[k] = f(M); } catch (e) { out[k] = "ROW THREW " + String(e && e.message).slice(0, 80); }
     }
     return out;

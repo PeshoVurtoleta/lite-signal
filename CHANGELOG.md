@@ -6,13 +6,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] -- 1.6.3
 
-1.6.3 makes disposing a plain leaf node faster. No export, type or signature changes, and no new option. Behaviour equals
-1.6.2 except one internal counter and one `reset()` fix (both below). The one cost: disposing children that have cleanups
-is about 2 % slower in the measurement below.
+1.6.3 changes how a node is created and makes disposing a plain leaf node faster (measured on 2e533b81, see "Speed --
+leaf dispose"). No export, type or signature changes, and no new option. Behaviour equals 1.6.2 except one internal
+counter, one `reset()` fix and the differences listed under "Changed -- engine: node creation". One cost measured for the
+leaf change: disposing children that have cleanups was about 2 % slower than on 1.6.2. The creation change was timed
+against 7e0b1378, the unreleased 1.6.3 state before this change; two rows of that run are undecided (see "Speed --
+creation"). 1.6.2 was not in that run.
 
-The engine is `Signal.js` 7e0b1378 (2e533b81, commit f864f19, plus the `reset()` fix below). The Speed section below
-measured 2e533b81 against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1 (636fa1c9); 7e0b1378 changes only the internal
-function `resetWalk` (REPORTED under Fixed below).
+The engine is `Signal.js` 87834874: 7e0b1378 plus the node creation change. 7e0b1378 is 2e533b81 (commit f864f19) plus
+the `reset()` fix below; it changes only the internal function `resetWalk` against 2e533b81 (REPORTED under Fixed below).
+"Speed -- leaf dispose" measured 2e533b81 against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1 (636fa1c9), not the
+engine that ships.
 
 ### Changed -- engine: leaf dispose fast path (rung C)
 
@@ -24,12 +28,49 @@ function `resetWalk` (REPORTED under Fixed below).
   "runs as one batch, one flush after the node is gone" behaviour is unchanged: the new paths are taken only when the node
   has no cleanup, child or hook, so no cleanup write can happen on them.
 - **Sizes (REPORTED, untimed, node v26.8.2).** `disposeGuarded` 279 B, `cascadeLoop` 158 B, inner `dispose` 91 B,
-  `disposeStale` 34 B, all under the 460 B cap. `tryLeafDispose` is 563 B with no loop and no call; it is cold and out of
+  `disposeStale` 34 B, all under the 460 B cap. `tryLeafDispose` is 563 B (553 B on 87834874) with no loop and no call; it is cold and out of
   line by design, so no tier inlines it (`test/118` pins its length). TurboFan inlines `disposeGuarded` and `cascadeLoop`;
   Maglev no longer inlines `cascadeLoop` (95 -> 158 B, over Maglev's 100 B limit; LEDGER #163). Under TurboFan the exported
   `dispose` wrapper loses 3 inline lines against 1.6.2 (`test/128` pins the exact loss; LEDGER #164).
 - **Oracle.** Differential fuzz, 200 seeds x 400 ops against 3c4f590e, with a white-box compare of every pooled slot:
   equal (leaf 70938, child 532, rung A 37099 entries).
+
+### Changed -- engine: node creation
+
+- **Node pool.** After the block built by `createRegistry()` (eager), nodes are kept in segments of 256, 512 and so on up
+  to 16384 slots, filled 256 nodes at a time. Links have no array: each one is on the free list or in its target's
+  dependency list.
+- **Constructors.** `signal`, `computed`, `signalBox` and `computedBox` take the free node themselves and write only the
+  fields their kind needs. A signal keeps its batch capture in `schedulerThunk` / `markEpoch`, so a node has two fields
+  fewer.
+- **Unchanged.** Handles, exports, types and options.
+- **Sizes (REPORTED, untimed, Node 22.23.4 and 24.15.0, 2026-12-25, on 894da73a; the landed file has equal bytecode).**
+  `signal` 172 -> 227 B, `computed` 156 -> 282, `signalBox` 113 -> 180, `computedBox` 115 -> 251, `allocateLink`
+  541 -> 501. On Node 26.8.2 `computed` is 283, `computedBox` 252, `allocateLink` 555 -> 515.
+  None crosses V8's inlining limits (460 B TurboFan, 100 B Maglev).
+- **The differences from 7e0b1378**, each a misuse or an edge:
+  - `signalBox.set` / `.update` called on a computed or computedBox inside `batch()`: if the value is set back in the
+    same batch, each effect and computed below it can run once more; a custom `equals` is called once per write instead of twice.
+    Final values are the same, except when that `equals` throws or disposes the computed at its second call
+    (`test/154` A7 pins the value afterwards, A12 the extra effect run; the extra computed run and the single `equals`
+    call were measured in review, no test pins them).
+  - A box `set()` on a signal, computed or effect that is being disposed, or whose slot was freed in the same batch, no longer writes its batch capture into that slot. In 7e0b1378 it can leave `stats()` wrong for good (`test/154` A15 R8, A16).
+  - The `node.gen` row of README "Counter widths and wrap limits" gains one residual from the new place of the capture:
+    a stale callable `set()` that passes the generation check after a wrap.
+- **Also.** A stack overflow in the middle of a node or link refill no longer loses slots (`test/154` A17 R11, R12;
+  planted throws only, no real overflow was swept). One in the capacity-doubling loop after the refill can
+  still lose one node or link, as in 7e0b1378.
+- **Tests.** New `test/154-segment-pool-and-handles.test.mjs` (215 tests with `--expose-gc`; 213 and 2 skipped without);
+  `test/152` +7; `test/113` +1. The suite holds 6081 tests (summed per file, not one run); 19 are
+  skipped on macOS, Node 26.8.2, without `--expose-gc`; the skip count depends on the host.
+- **Updated for the new engine** (pins, anchors, field names or comments): `test/26`, `29`, `45`, `64`, `65`, `76`, `78`,
+  `82`, `89`, `95`, `100`, `110`, `113`, `114`, `118`, `123`, `127`, `139`, `140`, `141`, `144`, `147`, `150`, `151`,
+  `152`, `153`, `fixtures/b228/instr.mjs`, `fixtures/dispose/kit.mjs`, `bench/soak/_mustfail.mjs`,
+  `bench/soak/nearwrap.mjs`, `bench/soak/parity.json`, and `bench/soak/calibration/soak-calibration.json` (measured
+  again on 87834874, 2026-12-27, one timed run on a QUIET host; no count moved).
+- **`test/123` 3b and `test/127` 3b** now compare the engine with a copy of itself without the trim, and keep an upper
+  bound against the frozen build. The new engine starts from a smaller heap than the frozen builds, so the difference to
+  a frozen build no longer shows the trim alone.
 
 ### Fixed -- engine: `reset()` finishes a node a stack overflow left on no list (LEDGER #171)
 
@@ -40,7 +81,7 @@ function `resetWalk` (REPORTED under Fixed below).
 - **Reproduction (REPORTED, untimed, 2026-12-21).** Counts of fresh processes on an Ubuntu VM with x64 node under Rosetta, node v22.23.5 and v26.13.1, both engines; arms run one after another per VM boot, not interleaved; host PRELIMINARY except one QUIET step: 29 reds in 1350 runs with OSR on, 0 in 900 with `--no-use-osr`. Not reproduced on macOS arm64 or Linux arm64. Not a gate.
 - **Open (LEDGER #172).** Moving teardown's walk loop out of the frame that holds its try/catch is a separate research item, not part of this fix.
 
-### Speed
+### Speed -- leaf dispose (2e533b81, 2026-12-21; not the creation run)
 
 REPORTED, one strict run, 2026-12-21 17:10:26Z to 17:38:03Z (1655 s), Apple M4 Pro (12 cores), node v26.8.2 (V8
 14.6.202.34-node.28). K = 24 interleaved rounds, 18 rows, 6 arms (636fa1c9, 3c4f590e, 2e533b81, an A/A copy of 2e533b81, a
@@ -74,6 +115,55 @@ the older build, below 1 is faster.
 - **No change vs 1.6.2** on CD4, NESTED (1.0084), DEEP (0.9884), SETCH, BOXCH and PROP. FEW (0.9347) is INCONCLUSIVE
   because its A/A control was off.
 - **Not measured.** Real applications, other CPUs, Linux, other Node versions, browsers.
+
+### Speed -- creation
+
+REPORTED, one strict run, the first hold started 2026-12-26 22:03:58Z and the last 2026-12-27 00:30:41Z, 52 holds (26 rows
+on each Node), 42, 60 or 90 rounds per row, Apple M4 Pro, macOS, Node 26.8.2 and 24.15.0, AC power, 99.81 % intervals, 0
+of 26 A/A pairs off 1 on both Nodes (`.handoff/creation-163/v2/strict/REPORT.md`). The base is 7e0b1378, the unreleased
+1.6.3 state before this change; 1.6.2 was not in this run. The timed file is 894da73a; the landed file 87834874 is the
+same code, only comments differ (equal without comments by two strippers, equal bytecode on Node 26.8.2, 24.15.0 and
+22.23.4). A measurement on one machine, not a guarantee. Ratio = new / 7e0b1378, below 1 is faster. A difference counts
+only if its interval excludes 1 and the ratio is at least 1 % away. Where the run read a row as two states, the median is
+shown; the other three ratios are in the report.
+
+"New registry" is a new lazy registry per sample with `createRegistry()` timed too; "refilled" is one registry after
+`destroy()`, so the pool is built again; "warm" is one registry after `reset()`, so the pool is reused. "Boxes" is a
+`signalBox` and a `computedBox` over it.
+
+| Row | What | Node 26.8.2 | Node 24.15.0 |
+|---|---|---|---|
+| NSIG | new registry: signals | 0.8138 [0.8001, 0.8200] GAIN | 0.6717 [0.6607, 0.6797] GAIN |
+| NCOM | new registry: computeds | 0.8766 [0.8747, 0.8800] GAIN | 0.8434 [0.8382, 0.8473] GAIN |
+| NEFF | new registry: effects | 0.8792 [0.8745, 0.8867] GAIN | 0.9229 [0.9155, 0.9293] GAIN |
+| NBOX | new registry: boxes | 0.9182 [0.9127, 0.9233] GAIN | 0.8993 [0.8961, 0.9024] GAIN |
+| OSIG | refilled: signals | 0.9265 [0.9139, 0.9412] GAIN | 0.9182 [0.9106, 0.9292] GAIN |
+| OCOM | refilled: computeds | 0.9272 [0.9148, 0.9502] GAIN | 0.8936 [0.8732, 0.9195] GAIN |
+| OEFF | refilled: effects | 0.9376 [0.9244, 0.9509] GAIN | 0.9053 [0.8914, 0.9119] GAIN |
+| OBOX | refilled: boxes | 0.8684 [0.8614, 0.8764] GAIN | 0.7265 [0.7192, 0.7409] GAIN |
+| WSIG | warm: signals | 0.9472 [0.9392, 0.9616] GAIN | 0.9518 [0.9399, 0.9604] GAIN |
+| WCOM | warm: computeds | 0.9726 [0.9534, 0.9908] GAIN | 0.9845 [0.9630, 0.9990] NO LOSS |
+| WEFF | warm: effects | 1.0000 [0.9850, 1.0169] NO LOSS | 1.0036 [0.9959, 1.0135] NO LOSS |
+| WBOX | warm: boxes | 0.9534 [0.9279, 0.9721] GAIN | 0.6390 [0.6252, 0.6565] GAIN |
+| BOXCH | box write + `peek()` | 1.0052 [0.9995, 1.0168] INCONCLUSIVE | 1.0002 [0.9934, 1.0060] NO LOSS |
+| CPW | signal write, then computed `peek()` | 0.9854 [0.9817, 0.9890] GAIN | 1.0066 [0.9992, 1.0238] INCONCLUSIVE |
+
+- **The run's verdict is BAR OPEN on both Nodes.** The maintainer landed the change with the two rows below open
+  (2026-12-27).
+- **BOXCH on Node 26, undecided.** Median 1.0052 [0.9995, 1.0168], mean 1.0094 [0.9999, 1.0194], fast quarter 1.0088 [1.0005, 1.0141], slow quarter 1.0073
+  [0.9896, 1.0386]. The same row on Node 24 reads 1.0002, NO LOSS.
+- **CPW on Node 24, undecided.** Median 1.0066 [0.9992, 1.0238], mean 1.0116 [1.0002, 1.0229], fast quarter 1.0136 [1.0037, 1.0202], slow quarter 1.0108
+  [0.9936, 1.0347]. By the run's 1 % rule this row is a LOSS. A 2 % limit for this one row, set by the maintainer before
+  the strict run but after a screen had read it at 1.0106, leaves it open. The same row on Node 26 reads 0.9854, GAIN.
+- **The other rows, Node 26.8.2.** GAIN: BOXOB (under 3 %), SIGOB (under 3 %), KL1, CLEANUP. NO LOSS: SETCH, CPK, UPD,
+  PROP, SETEQ, BOXEQ, CREATE, CD1.
+- **The other rows, Node 24.15.0.** GAIN: SIGOB (under 3 %), CPK, CREATE, KL1. NO LOSS: SETCH, BOXOB, UPD, PROP, SETEQ,
+  BOXEQ, CD1, CLEANUP.
+- **The row names.** SETCH signal write + `peek()`; BOXOB / SIGOB a box / signal write that runs one effect; CPK computed
+  `peek()` with nothing changed; UPD signal `update(fn)` with no reader; PROP a write that re-runs one computed and one
+  effect; SETEQ / BOXEQ a signal / box write of the same value; CREATE and CD1 effects with one dependency created and
+  disposed; KL1 the disposal alone of such effects; CLEANUP an owner's re-run that disposes and re-creates children with
+  cleanups.
 
 ### Tests and pins
 

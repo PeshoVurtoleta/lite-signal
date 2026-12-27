@@ -72,22 +72,27 @@ const SRC = readFileSync(KPATH, 'utf8');
 // executeEffect + createNode + freeLink moved by comment text only; the other 8 unchanged. Bytecode (test/118) flushEffects 440 -> 448.
 // 1.6.2 small fixes re-pinned on 9e0e6d9b, HOT_BODY_PRINT run 2026-12-20: createNode (op 1 moved to the constructors), teardown (an edge's events in edgeGone),
 // refreshComputed (the running test also refuses a node that is no computed); the other 13 unchanged.
+// 1.6.3 (land163, creation path) re-pinned on 87834874, HOT_BODY_PRINT run 2026-12-27, the same six values from a second extractor (python, by the
+// 4-space indent): createNode (the pool pop is the first arm; only effect() and restore() call it now) 3918 -> 4051 B of text, nodeMiss (pool segments of 256 ..
+// 16384 slots, a local free-list head) 1593 -> 2249, teardown (the two clears of the fields ReactiveNode lost) 9148 -> 9089, allocateLink
+// (`linkPoolLen`, no link array, a local free-list head) 5140 -> 5176, disposeNode 1188 -> 1184 and refreshComputed 5707 -> 5703 (`nodePool.length` ->
+// `nodePoolLen`, one site each); the other 10 unchanged.
 const PINS = {
     flushEffects: { sha16: '4980a9ee65911396', bytes: 2903 },
     executeEffect: { sha16: '2549ebbcaa08cedd', bytes: 4579 },
-    createNode: { sha16: '7f91284c05671191', bytes: 3918 },
-    nodeMiss: { sha16: '8a2c0338093f1e4e', bytes: 1593 },
-    disposeNode: { sha16: 'b93fe316714defe2', bytes: 1188 },
+    createNode: { sha16: '7394fdd760cb38dc', bytes: 4051 },
+    nodeMiss: { sha16: 'b30674acff5f7f05', bytes: 2249 },
+    disposeNode: { sha16: '5049d85eb7d8439a', bytes: 1184 },
     enterDeath: { sha16: '0cb75b5406d305f3', bytes: 524 },
-    teardown: { sha16: 'bc30996672e00d22', bytes: 9148 },
+    teardown: { sha16: 'ed520681045d3b58', bytes: 9089 },
     effectTail: { sha16: '5a0312c60f68c244', bytes: 145 },
     pullComputed: { sha16: 'a83ea2b7f2797508', bytes: 363 },
-    refreshComputed: { sha16: 'b16e7a1461b01a15', bytes: 5707 },
+    refreshComputed: { sha16: '1abed3b10555e0cc', bytes: 5703 },
     boxGet: { sha16: '2938d89e667b9f07', bytes: 640 },
     boxComputedGet: { sha16: '5940c249c8717ecf', bytes: 618 },
     readSignal: { sha16: 'bb06aefbf682ef8f', bytes: 605 },
     readComputed: { sha16: '9927c9561ff527fc', bytes: 1015 },
-    allocateLink: { sha16: '40bdae235d4d8ef2', bytes: 5140 },
+    allocateLink: { sha16: 'f337909959572cbc', bytes: 5176 },
     freeLink: { sha16: '6858db2eab037e4b', bytes: 1555 },
 };
 const NAMES = ['flushEffects', 'executeEffect', 'createNode', 'nodeMiss', 'disposeNode', 'enterDeath', 'teardown', 'effectTail', 'pullComputed',

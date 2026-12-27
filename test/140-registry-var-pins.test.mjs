@@ -16,24 +16,27 @@ const KPATH = process.env.LITE_SIGNAL_KERNEL ?? fileURLToPath(new URL('../Signal
 const TEXT = readFileSync(KPATH, 'utf8');
 const FIXTURE = readFileSync(fileURLToPath(new URL('./fixtures/Signal-29731ff9.js', import.meta.url)), 'utf8');
 
-// ---- pins: the 45 registry names in declaration order (ref/mk-target.py NAMES, verbatim, + cascadeBatch), the const count ----
+// ---- pins: the 50 registry names in declaration order (ref/mk-target.py NAMES, verbatim, + the re-pins below), the const count ----
 // F-LATE-1 re-pin (1.6.1, LEDGER #132 / #70, landed 04a4fde3): `var cascadeBatch` declared last (after runQueuedOwners) is name #40;
 // every var count +1 (41 in the bounds, 42 in the file). The const count and the CTL histogram do not move (flushShielded is a
 // function, no rule counts it: R7-e only checks names in NAMES).
 // F-LATE-2 re-pin (1.6.1, LEDGER #143, 28c9a628): `var walkDebt` is the 2nd var at MODULE scope, not a registry name: the file count
 // 42 -> 43; NAMES, the 41 in the bounds and the const count do not move.
-// 1.6.2 re-pin (dispose redesign, LEDGER #70, 4f6a61f2): `var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;` declared last: names #41 .. #44,
+// 1.6.2 re-pin (dispose redesign, LEDGER #70, 4f6a61f2): `var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;` declared after cascadeBatch: names #41 .. #44,
 // one more `var` keyword (42 in the bounds). At module scope walkDebt is gone and `var tdOpen = 0, tdFresh = 0, tdBudget = 0;` is new: 44 in the file.
 // Rule R7-b reads EVERY declarator of a statement since then; one `var` with several names stays refused, except the one statement MULTI names.
-const NAMES = ('currentNodesCapacity currentLinkCapacity freeNodeHead freeLinkHead activeNodes activeLinks statSignals '
+// land163 re-pin (1.6.3, 87834874, 2026-12-27): `var seg = null;` after freeNodeHead is name #3 (every later name moves one place down) and stands
+// where `const linkPool = [];` stood: const 19 -> 18. `var nodePoolLen;`, `var linkPoolLen;`, `var segN;`, `var segCap;` are declared last, after tdSeq:
+// #46 .. #49. Five more `var` keywords: 47 in the bounds, 49 in the file. Second count: python by the 4-space indent, the same 50 names in order.
+const NAMES = ('currentNodesCapacity currentLinkCapacity freeNodeHead seg freeLinkHead activeNodes activeLinks statSignals '
     + 'statComputeds statEffects statTotalAllocations statTotalDisposals statPoolGrowths activeQueue activeQueueLen '
     + 'isQueueA globalVersion batchEpoch currentObserver currentOwner activeObserverCurrentDep batchDepth cursorDepth '
     + 'pinnedHead scopeDepth nodeSeq lifecycleCount isFlushing flushErrorCount mutationHook hookDepth hookTop '
     + 'skipPreRunCleanup staleDoneId staleRepulls disposeDepth resetFail fixLen scopePinHead armDepth flushCur '
-    + 'cascadeBatch dyingHead dyingCount tdWalks tdSeq').split(' ');
+    + 'cascadeBatch dyingHead dyingCount tdWalks tdSeq nodePoolLen linkPoolLen segN segCap').split(' ');
 const MULTI = 'dyingHead dyingCount tdWalks tdSeq';
 const MODULE_VARS = ['defaultRegistry', 'tdOpen', 'tdFresh', 'tdBudget'];
-const CONST_PIN = 19;
+const CONST_PIN = 18;
 const DECL = 'var defaultRegistry = createRegistry();';
 const NAME_SET = new Set(NAMES);
 
@@ -129,9 +132,9 @@ function ruleE(M) {
     return hits.map((h) => 'R7-e L' + h.line + ': function ' + h.name + ' shadows a pinned var');
 }
 
-// ---- rule R7-f: the `var` keyword count (masked code; 42 inside the createRegistry bounds at any depth, 44 in the file) ----
-const VAR_IN_PIN = 42;
-const VAR_FILE_PIN = 44;
+// ---- rule R7-f: the `var` keyword count (masked code; 47 inside the createRegistry bounds at any depth, 49 in the file) ----
+const VAR_IN_PIN = 47;
+const VAR_FILE_PIN = 49;
 const VAR_RE = /(?<![\w$])var(?![\w$])/g;
 function varCounts(M) {
     const n = (s) => (s.match(VAR_RE) || []).length;
@@ -196,7 +199,7 @@ const hist = (list) => {
 };
 
 // 1
-test('140 A2-live: checkBindings(kernel) is [] ; 45 var names == NAMES, 19 const, lex errs 0', () => {
+test('140 A2-live: checkBindings(kernel) is [] ; 50 var names == NAMES, 18 const, lex errs 0', () => {
     check(checkBindings(TEXT), [], 'checkBindings');   // first: a red base prints the full list
     const M = model(TEXT);
     assert.equal(M.code.length, TEXT.length, 'code.length === text.length');
@@ -204,8 +207,8 @@ test('140 A2-live: checkBindings(kernel) is [] ; 45 var names == NAMES, 19 const
     assert.equal(M.b.err, null, 'bounds');
     assert.deepEqual(M.toks.filter((t) => t.kw === 'var').flatMap((t) => declarators(M.code, t.idx)), NAMES, 'registry var names');
     assert.deepEqual([...M.code.matchAll(/^var(?![\w$])/gm)].flatMap((m) => declarators(M.code, m.index)), MODULE_VARS, 'module-scope var names');
-    assert.equal(M.toks.filter((t) => t.kw === 'const').length, 19, 'registry const count');
-    assert.deepEqual(varCounts(M), { inB: 42, all: 44 }, 'var keyword counts');
+    assert.equal(M.toks.filter((t) => t.kw === 'const').length, 18, 'registry const count');
+    assert.deepEqual(varCounts(M), { inB: 47, all: 49 }, 'var keyword counts');
 });
 
 // 2
@@ -214,9 +217,9 @@ test('140 MF-h: var globalVersion -> let globalVersion', () => {
     const text = mutate(TEXT, [{ at: s.t.idx, len: 3, expect: 'var', to: 'let' }], 'MF-h');
     check(checkBindings(text), [
         'R7-a L' + s.t.line + ': registry let globalVersion',
-        'R7-b registry var: 44 names, #15 batchEpoch != globalVersion',
-        'R7-f var keyword in the createRegistry bounds: 41 != 42',
-        'R7-f var keyword in the file: 43 != 44',
+        'R7-b registry var: 49 names, #16 batchEpoch != globalVersion',
+        'R7-f var keyword in the createRegistry bounds: 46 != 47',
+        'R7-f var keyword in the file: 48 != 49',
     ], 'MF-h');
 });
 
@@ -227,11 +230,11 @@ test('140 MF-i: var defaultRegistry -> let defaultRegistry', () => {
     check(checkBindings(text), [
         'R7-c "var defaultRegistry = createRegistry();" x0 != 1',
         'R7-c L' + s.line + ': column-0 let',
-        'R7-f var keyword in the file: 43 != 44',
+        'R7-f var keyword in the file: 48 != 49',
     ], 'MF-i');
     check(checkBindings(TEXT + '\n' + DECL + '\n'), [
         'R7-c "var defaultRegistry = createRegistry();" x2 != 1',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-i DECL x2');
 });
 
@@ -245,9 +248,9 @@ test('140 MF-j: a registry-scope `let zz41` line added after var flushCur', () =
 test('140 MF-j2: a registry-scope `var zz41` line added after var flushCur', () => {
     const r = afterFlushCur(TEXT, '    var zz41 = 0;', 'MF-j2');
     check(checkBindings(r.text), [
-        'R7-b registry var: 46 names, #40 zz41 != cascadeBatch',
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-b registry var: 51 names, #41 zz41 != cascadeBatch',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-j2');
 });
 
@@ -257,7 +260,7 @@ test('140 MF-j3: var flushCur ...; -> var flushCur ..., zz = 0; (multi-declarato
     const semi = s.M.code.indexOf(';', s.t.idx);
     if (semi < 0 || semi > s.nl) throw new Error('stale selector MF-j3');
     const text = mutate(TEXT, [{ at: semi, len: 1, expect: ';', to: ', zz = 0;' }], 'MF-j3');
-    check(checkBindings(text), ['R7-b registry var: 46 names, #40 zz != cascadeBatch', 'R7-b L' + s.t.line + ': multi-declarator'], 'MF-j3');
+    check(checkBindings(text), ['R7-b registry var: 51 names, #41 zz != cascadeBatch', 'R7-b L' + s.t.line + ': multi-declarator'], 'MF-j3');
     const r7 = afterFlushCur(TEXT, '    let zza = 0, zzb = 1;', 'MF-j3');
     check(checkBindings(r7.text), ['R7-a L' + r7.L + ': registry let zza', 'R7-b L' + r7.L + ': multi-declarator'], 'MF-j3 let a, b');
 });
@@ -268,11 +271,11 @@ test('140 MF-j4: the one multi-declarator statement, changed: a name more, a nam
     const stmt = 'var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;';
     const to = (s) => checkBindings(mutate(TEXT, [{ at: g.t.idx, len: stmt.length, expect: stmt, to: s }], 'MF-j4'));
     const multi = 'R7-b L' + g.t.line + ': multi-declarator';
-    check(to(stmt.replace(';', ', zz = 0;')), ['R7-b registry var: 46 names, #45 zz != undefined', multi], 'MF-j4 a name more');
-    check(to('var dyingHead = null, dyingCount = 0, tdWalks = 0;'), ['R7-b registry var: 44 names, #44 undefined != tdSeq', multi], 'MF-j4 a name less');
-    check(to('var dyingHead = null, dyingCount = 0, tdSeq = 0, tdWalks = 0;'), ['R7-b registry var: 45 names, #43 tdSeq != tdWalks', multi], 'MF-j4 swapped');
-    check(to(stmt.replace('var', 'let')), ['R7-a L' + g.t.line + ': registry let dyingHead', 'R7-b registry var: 41 names, #41 undefined != dyingHead', multi,
-        'R7-f var keyword in the createRegistry bounds: 41 != 42', 'R7-f var keyword in the file: 43 != 44'], 'MF-j4 let');
+    check(to(stmt.replace(';', ', zz = 0;')), ['R7-b registry var: 51 names, #46 zz != nodePoolLen', multi], 'MF-j4 a name more');
+    check(to('var dyingHead = null, dyingCount = 0, tdWalks = 0;'), ['R7-b registry var: 49 names, #45 nodePoolLen != tdSeq', multi], 'MF-j4 a name less');
+    check(to('var dyingHead = null, dyingCount = 0, tdSeq = 0, tdWalks = 0;'), ['R7-b registry var: 50 names, #44 tdSeq != tdWalks', multi], 'MF-j4 swapped');
+    check(to(stmt.replace('var', 'let')), ['R7-a L' + g.t.line + ': registry let dyingHead', 'R7-b registry var: 46 names, #42 nodePoolLen != dyingHead', multi,
+        'R7-f var keyword in the createRegistry bounds: 46 != 47', 'R7-f var keyword in the file: 48 != 49'], 'MF-j4 let');
     assert.deepEqual(declarators('var a = f(1, 2), b = [3, 4], c = { d: 5, e: 6 }, g; var h;', 0), ['a', 'b', 'c', 'g'], 'declarators');
 });
 
@@ -297,13 +300,13 @@ test('140 MF-l: the first registry-scope const -> var', () => {
     if (t === undefined) throw new Error('stale selector MF-l');
     const text = mutate(TEXT, [{ at: t.idx, len: 5, expect: 'const', to: 'var' }], 'MF-l');
     check(checkBindings(text), [
-        'R7-b registry var: 46 names, #0 NODE_PTR != currentNodesCapacity',
-        'R7-d registry const 18 != 19',
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-b registry var: 51 names, #0 NODE_PTR != currentNodesCapacity',
+        'R7-d registry const 17 != 18',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-l');
     const r6 = afterFlushCur(TEXT, '    const zzk = 0;', 'MF-l');
-    check(checkBindings(r6.text), ['R7-d registry const 20 != 19'], 'MF-l const 20');
+    check(checkBindings(r6.text), ['R7-d registry const 19 != 18'], 'MF-l const 19');
 });
 
 // 10
@@ -379,41 +382,41 @@ test('140 BA-6: registry scope is brace depth 1 + paren depth 0 on lexed code (n
 // 11
 test('140 MF-n1: a registry-scope `for (var zzv ...)` line added after var flushCur', () => {
     check(checkBindings(afterFlushCur(TEXT, '    for (var zzv = 0; zzv < 1; zzv++) {}', 'MF-n1').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-n1');
 });
 
 // 12
 test('140 MF-n2: a nested `if (zz) { var zzv2 = 0; }` line added after var flushCur', () => {
     check(checkBindings(afterFlushCur(TEXT, '    if (zz) { var zzv2 = 0; }', 'MF-n2').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-n2');
 });
 
 // 13
 test('140 MF-n3: a `try { var flushCur = 1; } catch (zze) {}` line added after var flushCur', () => {
     check(checkBindings(afterFlushCur(TEXT, '    try { var flushCur = 1; } catch (zze) {}', 'MF-n3').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-n3');
 });
 
 // 14
 test('140 MF-n4: a `for (var globalVersion ...)` line added after var flushCur', () => {
     check(checkBindings(afterFlushCur(TEXT, '    for (var globalVersion = 0; globalVersion < 1; globalVersion++) {}', 'MF-n4').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-n4');
 });
 
 // 15
 test('140 MF-n5: the two var counters apart (inside the bounds vs the whole file)', () => {
-    check(checkBindings(TEXT + '\nvar zzm = 0;\n'), ['R7-f var keyword in the file: 45 != 44'], 'MF-n5 outside, after');
+    check(checkBindings(TEXT + '\nvar zzm = 0;\n'), ['R7-f var keyword in the file: 50 != 49'], 'MF-n5 outside, after');
     const M = model(TEXT);
     const t2 = mutate(TEXT, [{ at: M.b.start, len: 0, expect: '', to: 'var zzb = 0;\n' }], 'MF-n5');
-    check(checkBindings(t2), ['R7-f var keyword in the file: 45 != 44'], 'MF-n5 outside, before');
+    check(checkBindings(t2), ['R7-f var keyword in the file: 50 != 49'], 'MF-n5 outside, before');
     const s3 = varSite(TEXT, 'flushCur', 'MF-n5');
     const d3 = declSite(TEXT, 'MF-n5');
     const t3 = mutate(TEXT, [
@@ -422,8 +425,8 @@ test('140 MF-n5: the two var counters apart (inside the bounds vs the whole file
     ], 'MF-n5');
     check(checkBindings(t3), [
         'R7-c "var defaultRegistry = createRegistry();" x0 != 1',
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-    ], 'MF-n5 inside 43, file 44');
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+    ], 'MF-n5 inside 48, file 49');
     const s4 = varSite(TEXT, 'flushCur', 'MF-n5');
     const t4 = mutate(TEXT, [
         { at: s4.t.idx, len: 3, expect: 'var', to: 'let' },
@@ -431,11 +434,11 @@ test('140 MF-n5: the two var counters apart (inside the bounds vs the whole file
     ], 'MF-n5');
     check(checkBindings(t4), [
         'R7-a L' + s4.t.line + ': registry let flushCur',
-        'R7-b registry var: 44 names, #39 cascadeBatch != flushCur',
-        'R7-f var keyword in the createRegistry bounds: 41 != 42',
-    ], 'MF-n5 inside 41, file 44');
+        'R7-b registry var: 49 names, #40 cascadeBatch != flushCur',
+        'R7-f var keyword in the createRegistry bounds: 46 != 47',
+    ], 'MF-n5 inside 46, file 49');
     check(checkBindings(TEXT + '\nfunction zzf() { var zzn = 0; }\n'), [
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'MF-n5 outside, nested');
 });
 
@@ -451,24 +454,24 @@ test('140 BA-7: var count masking (comments, strings, template text) and word bo
     check(checkBindings(afterFlushCur(TEXT, '    zz($var);', 'BA-7').text), [], 'BA-7 word bound: $var');
     check(checkBindings(afterFlushCur(TEXT, '    zz(var$);', 'BA-7').text), [], 'BA-7 word bound: var$');
     check(checkBindings(afterFlushCur(TEXT, '    zz(`${(function () { var zzq = 0; return zzq; })()}`);', 'BA-7').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'BA-7 template ${} is code');
     check(checkBindings(afterFlushCur(TEXT, '    zz.var = 0;', 'BA-7').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'BA-7 .var property counts (fail closed)');
     check(checkBindings(afterFlushCur(TEXT, '    if (zz) { var{zzd}=zz; }', 'BA-7').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'BA-7 var{ destructuring');
     check(checkBindings(afterFlushCur(TEXT, '    if (zz) { var[zzd]=zz; }', 'BA-7').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'BA-7 var[ destructuring');
     check(checkBindings(afterFlushCur(TEXT, '    zz.var=0;', 'BA-7').text), [
-        'R7-f var keyword in the createRegistry bounds: 43 != 42',
-        'R7-f var keyword in the file: 45 != 44',
+        'R7-f var keyword in the createRegistry bounds: 48 != 47',
+        'R7-f var keyword in the file: 50 != 49',
     ], 'BA-7 .var= property counts (no space)');
 });
 
@@ -477,8 +480,9 @@ test('140 CTL: the frozen old kernel (29731ff9) is red on R7-a x 40', () => {
     const list = checkBindings(FIXTURE);
     const h = hist(list);
     // R7-a x 40 is independently derived (node-free python count G0.txt: 40 registry let on the fixture).
-    // The rest of the histogram is the same shape as the base (no var names, no DECL, one column-0 let, 19 const, 0 var: both R7-f messages);
-    // it is a literal reasoned from the rules and confirmed by the first run, not a tolerance.
+    // The rest of the histogram is the same shape as the base (no var names, no DECL, one column-0 let, 0 var: both R7-f messages; its 19 const,
+    // `const linkPool` among them, are one more than the 18 pinned since land163: one R7-d); it is a literal reasoned from the rules and confirmed by the first run, not a tolerance.
     assert.equal(h['R7-a'], 40, 'R7-a count\n' + list.join('\n'));
-    assert.deepEqual(h, { 'R7-a': 40, 'R7-b': 1, 'R7-c': 2, 'R7-f': 2 }, 'histogram\n' + list.join('\n'));
+    assert.deepEqual(h, { 'R7-a': 40, 'R7-b': 1, 'R7-c': 2, 'R7-d': 1, 'R7-f': 2 }, 'histogram\n' + list.join('\n'));
+    assert.ok(list.includes('R7-d registry const 19 != 18'), list.join('\n'));
 });

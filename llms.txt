@@ -650,8 +650,8 @@ interface RegistryStats {            // 13 keys as of 1.5.0
   pooledLinks: number;
   linkPoolCapacity: number;          // ledger; doubles under "grow"
   nodePoolCapacity: number;          // ledger; doubles under "grow"
-  nodePoolPopulation: number;        // 1.5.0: TRUE constructed node count (nodePool.length); 0 under lazy prealloc
-  linkPoolPopulation: number;        // 1.5.0: TRUE constructed link count (linkPool.length); 0 under lazy prealloc
+  nodePoolPopulation: number;        // 1.5.0: TRUE constructed node count; 0 under lazy prealloc
+  linkPoolPopulation: number;        // 1.5.0: TRUE constructed link count; 0 under lazy prealloc
   activeNodes: number;               // live gauge
   totalAllocations: number;          // 1.4.0: cumulative node acquires; zeroed by destroy(), kept by reset()
   totalDisposals: number;            // 1.4.0: cumulative node disposals; totalAllocations - totalDisposals === activeNodes

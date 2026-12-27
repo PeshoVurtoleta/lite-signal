@@ -387,7 +387,7 @@ const MUTANTS = {
         "rows/TH", "rows/THT", "rows/NEST", "rows/THF", "rows/THFT", "rows/THB", "p3/D1-sync-nocl", "p3/D1-sync-cl", "p3/D1-plain-nocl",
         "p3/D2-thunk-depwalk-nocl", "p3/D2-thunk-depwalk-cl", "p3/D6-reset-thunk", "p3/D7-nested-sched", "p3/D2-batch", "gap3/G9-firstrun-throw-tail",
         "lc/DR1", "lc/DR2", "pull/PL1", "pull/PL2", "rows-new/SNAPCF", "rows-new/EPOCH-G"
-    ], edits: [...DYING_BIT, NOBRACKET, [lit("tdBudget = 500000 + nodePool.length; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"), () => "tdBudget = 5000 + nodePool.length; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"]] },
+    ], edits: [...DYING_BIT, NOBRACKET, [lit("tdBudget = 500000 + nodePoolLen; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"), () => "tdBudget = 5000 + nodePoolLen; }\n        }\n        tdWalks++;\n        tdOpen++;\n        let errs = null;"]] },
     // H2: drop `|| isFlushing` (a dispose from a flush would open a batch: write-then-revert reverts s, C never recomputes)
     GUARDNOFLUSHTEST: { exact: true, red: ["rows-new/FLUSHREV-G"], edits: [[/if \(batchDepth !== 0 \|\| isFlushing\) \{(\s+disposeDepth\+\+;)/g, (m, g) => "if (batchDepth !== 0) {" + g]] },
     // H1: drop `&& !isFlushing` from cascadeOwned's bracket test

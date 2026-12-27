@@ -44,11 +44,12 @@ function staged(text, what, from, to, n) {
 
 // ---- the limit ------------------------------------------------------------------------------------------------------------------------------
 export const REAL_LIMIT = 500000, LOW_LIMIT = 5000;
-export const CHARGE = "tdBudget = 500000 + nodePool.length;", SECOND_STEP = "tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)";
+export const POOL_LEN = TEXT.includes("nodePoolLen") ? "nodePoolLen" : "nodePool.length";   // 1.6.3: segments, a counter
+export const CHARGE = "tdBudget = 500000 + " + POOL_LEN + ";", SECOND_STEP = "tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)";
 // CHARGE sites: disposeNode, cascadeOwned, resetRounds (3). 51f142ea's leafDispose prologue was a 4th (LS_ENGINE on it: 4); tryLeafDispose has none
 export const CHARGES = /\bfunction leafDispose\(/.test(TEXT) ? 4 : 3;
 export function lowered(text) {
-    const a = staged(text, "limit", CHARGE, "tdBudget = 5000 + nodePool.length;", CHARGES);
+    const a = staged(text, "limit", CHARGE, "tdBudget = 5000 + " + POOL_LEN + ";", CHARGES);
     return a === null ? text : staged(a, "second step", SECOND_STEP, "tdBudget + 5000 - ((nodeSeq - tdSeq) | 0)", 2) ?? a;
 }
 

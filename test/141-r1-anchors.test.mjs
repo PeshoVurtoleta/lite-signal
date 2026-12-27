@@ -7,7 +7,7 @@
 // from it would pin the mistake. This test builds those kernels through the code that owns them and checks the result:
 //   A  census: each source yields its pinned number of texts and [anchor, replacement] pairs, and none is a no-op;
 //   B  b1 an annotated literal has the declared value, b2 no bare FLAG_ in code, b3 the FLAG tokens by line are LIVE's
-//      (TOKEN_EDITS names every difference), b4 the 46 names of NAMES are declared once each, by `var`;
+//      (TOKEN_EDITS names every difference), b4 the 51 names of NAMES are declared once each, by `var`;
 //   C  each r1 anchor matches LIVE and not the frozen fixture; its old spelling the reverse;
 //   D  nearwrap derives both spellings and refuses a mixed kernel;  E  nearwrap's reported line numbers;
 //   F  must-fail rows for the checks of B.
@@ -39,16 +39,18 @@ const PRINT = process.env.R1_PRINT_PINS === '1';   // prints what A1 and C1 meas
 const TABLE = { FLAG_COMPUTED: 1, FLAG_EFFECT: 2, FLAG_QUEUED: 4, FLAG_COMPUTING: 8, FLAG_HAS_ERROR: 16, FLAG_SIGNAL: 32,
     FLAG_STALE_READ: 64, FLAG_QUEUED_STALE: 68, FLAG_ERR_OR_STALE: 80, FLAG_BOX: 128, FLAG_SIGNAL_BOX: 160, FLAG_COMPUTED_BOX: 129 };
 const LITERAL_FLAGS = [['FLAG_DYING', 256]];   // 1.6.2: written as a literal at every use, no declaration (test/139)
-const NAMES = ('currentNodesCapacity currentLinkCapacity freeNodeHead freeLinkHead activeNodes activeLinks statSignals '
+const NAMES = ('currentNodesCapacity currentLinkCapacity freeNodeHead seg freeLinkHead activeNodes activeLinks statSignals '
     + 'statComputeds statEffects statTotalAllocations statTotalDisposals statPoolGrowths activeQueue activeQueueLen '
     + 'isQueueA globalVersion batchEpoch currentObserver currentOwner activeObserverCurrentDep batchDepth cursorDepth '
     + 'pinnedHead scopeDepth nodeSeq lifecycleCount isFlushing flushErrorCount mutationHook hookDepth hookTop '
     + 'skipPreRunCleanup staleDoneId staleRepulls disposeDepth resetFail fixLen scopePinHead armDepth flushCur '
-    + 'cascadeBatch dyingHead dyingCount tdWalks tdSeq defaultRegistry').split(' ');   // F-LATE-1: + cascadeBatch; 1.6.2: + the four of the dispose redesign -> 46 names
+    + 'cascadeBatch dyingHead dyingCount tdWalks tdSeq nodePoolLen linkPoolLen segN segCap defaultRegistry').split(' ');   // F-LATE-1: + cascadeBatch; 1.6.2: + the four of the dispose redesign -> 46 names; land163: + seg and the four pool counters -> 51 names
 const CENSUS = {   // source -> [texts, pairs]
     // 1.6.2: mustfail + T-RESET-twice-op2 and a pair more or two for cascade / fifo / this; stage - CTLX-NOLOOP, CTLX-NOPAIR; instr + CTLREENTER (3 texts, 4 pairs)
     // and one pair more for CTLIMM, CTLEIMM and kind Ic's counter; test/45 the same control and pairs. Re-cut: R1_PRINT_PINS=1 prints CENSUS and ANCHORS.
-    mustfail: [36, 42], stage: [11, 13], instr: [27, 65], zeroarm: [2, 2], b232: [10, 11],
+    // land163: instr 65 -> 69: popHook hooks the free-list pop in kinds I and If; it makes 3 replacements on 87834874 (createNode's pop and the two
+    // spellings of the copies in the four constructors) where 1.6.2 had 1, so 2 pairs more in each kind.
+    mustfail: [36, 42], stage: [11, 13], instr: [27, 69], zeroarm: [2, 2], b232: [10, 11],
     'test/45': [28, 33], 'test/51': [6, 0], 'test/54': [3, 0], 'test/63': [2, 0], 'test/89': [1, 1], nearwrap: [2, 0],
 };
 // Texts that add or drop FLAG tokens on purpose: text name -> [index of the token line in LIVE, LIVE's names, the text's names]. The text's
@@ -64,11 +66,14 @@ const CENSUS = {   // source -> [texts, pairs]
 // fix171 (7e0b1378, LEDGER #171; census.py token-line table on 2e533b81 vs 7e0b1378): resetWalk's two `256 /* FLAG_DYING */` tests are new
 // token lines #85 (L3791) and #86 (L3795), after #84 (L3412, the 1.6.2 three-flag test): old #85.. -> +2, 103 -> 105 lines. #54 and STALE_LINE #83
 // unchanged.
+// land163 (87834874, 1.6.3, 2026-12-27; census.py token-line table on 7e0b1378 vs 87834874): two `32 /* FLAG_SIGNAL */` tests are new token lines:
+// #78 (L2983, boxSet's capture arm, signals only) and #98 (L4184, snapshot()'s markEpoch line): old #78..#96 -> +1, old #97.. -> +2, 105 -> 107 lines.
+// #54 unchanged; STALE_LINE #83 -> #84.
 const IF_TAIL = [54, ['FLAG_QUEUED'], ['FLAG_QUEUED', 'FLAG_QUEUED']];
 // T-RC-dispgen deletes dispose(api)'s stale-handle line. It tested FLAG_DYING from 1.6.2 to 51f142ea (TOKEN_EDITS entry DISPGEN, #83); since
 // rungc-split the FLAG_DYING test is disposeStale's, the line holds no token and the text drops none: no entry. F4's removed-line form now
 // uses disposeStale's line (STALE_LINE).
-const STALE_LINE = [83, ['FLAG_DYING'], []];
+const STALE_LINE = [84, ['FLAG_DYING'], []];
 const TOKEN_EDITS = {
     'instr If/': IF_TAIL, 'instr If/CTLIMM': IF_TAIL, 'instr If/CTLEARLY': IF_TAIL, 'instr If/CTLEIMM': IF_TAIL,
     'instr If/CTLSRUN': IF_TAIL, 'instr If/CTLR0c': IF_TAIL, 'instr If/CTLR7': IF_TAIL, 'instr If/CTLSNEST': IF_TAIL, 'instr If/CTLREENTER': IF_TAIL,
@@ -323,12 +328,12 @@ try {
 const none = (list, id) => assert.deepEqual(list, [], id + ': ' + list.length + ' messages\n' + list.join('\n'));
 const prefixed = (t, list) => list.map((m) => t.name + ': ' + m);
 
-test('141 A0: LIVE is clean; the flag table and the 46 names agree with LIVE and with test/140', () => {
+test('141 A0: LIVE is clean; the flag table and the 51 names agree with LIVE and with test/140', () => {
     none(checkText(LIVE), 'LIVE');
     assert.equal(DECL_LINES.length, 12);
     assert.deepEqual(Object.fromEntries(DECLARED), TABLE);
     const M = model(LIVE);
-    assert.equal(M.tokenLines.length, 105, 'lines of LIVE that hold an annotated token');   // F-GL-1 B23: 83 -> 87 (call line + 3 runQueuedOwners lines); 1.6.2: 87 -> 100 -> 102 (rerunCleanupComputed's flag clear, throwNotRunnable); rungc-163: 102 -> 104 (the two leaf tests); rungc-split: 104 -> 103 (tryLeafDispose's one test, disposeStale's FLAG_DYING moved off dispose(api)'s line); fix171: 103 -> 105 (resetWalk's two FLAG_DYING tests)
+    assert.equal(M.tokenLines.length, 107, 'lines of LIVE that hold an annotated token');   // F-GL-1 B23: 83 -> 87 (call line + 3 runQueuedOwners lines); 1.6.2: 87 -> 100 -> 102 (rerunCleanupComputed's flag clear, throwNotRunnable); rungc-163: 102 -> 104 (the two leaf tests); rungc-split: 104 -> 103 (tryLeafDispose's one test, disposeStale's FLAG_DYING moved off dispose(api)'s line); fix171: 103 -> 105 (resetWalk's two FLAG_DYING tests); land163: 105 -> 107 (the FLAG_SIGNAL tests of boxSet and snapshot())
     const vars = registryTokens(M.code, M.b).filter((t) => t.kw === 'var').flatMap((t) => declarators(M.code, t.idx));
     assert.deepEqual(vars.concat('defaultRegistry'), NAMES);
     const t140 = './140-registry-var-pins.test.mjs';
@@ -435,7 +440,7 @@ function plant(from, to, n = 1) {
     return { text: LIVE.replace(from, () => to), L, i: lines.filter((l) => /\d \/\* FLAG_[A-Z_]+(?: \| FLAG_[A-Z_]+)* \*\//.test(l)).length };
 }
 const THUNK = 'node.gen === gen && (node.flags & 2 /* FLAG_EFFECT */) !== 0';
-const b3msg = (p, got, lines = 105) => 'b3 token line #' + p.i + ': ' + got + ' != FLAG_EFFECT (' + lines + ' lines, want 105)';
+const b3msg = (p, got, lines = 107) => 'b3 token line #' + p.i + ': ' + got + ' != FLAG_EFFECT (' + lines + ' lines, want 107)';
 
 test('141 F1: a wrong decimal, a wrong name, both, and a misshapen annotation are red', () => {
     let p = plant(THUNK, THUNK.replace('2 /*', '4 /*'));
@@ -454,14 +459,14 @@ test('141 F1: a wrong decimal, a wrong name, both, and a misshapen annotation ar
 test('141 F2: a bare FLAG_ name, a changed declaration line, a dropped token and a moved token are red', () => {
     let p = plant(THUNK, THUNK.replace('2 /* FLAG_EFFECT */', 'FLAG_EFFECT'));
     const next = model(LIVE).tokenLines[p.i + 1].join('+');
-    assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_EFFECT', b3msg(p, next, 104)]);
+    assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_EFFECT', b3msg(p, next, 106)]);
     p = plant(THUNK, THUNK.replace('2 /* FLAG_EFFECT */', '2'));
-    assert.deepEqual(checkText(p.text), [b3msg(p, next, 104)]);
+    assert.deepEqual(checkText(p.text), [b3msg(p, next, 106)]);
     p = plant(THUNK, THUNK.replace('!== 0', '!== 0 /* x */ && 2 /* FLAG_EFFECT */'));
     assert.deepEqual(checkText(p.text), [b3msg(p, 'FLAG_EFFECT+FLAG_EFFECT')]);
-    // the last token line: throwNotRunnable's kind test (#104 since fix171, #102 since rungc-split, #103 on 51f142ea, #101 before, LEDGER #94; before it dyingNode's #99, until 1.6.1 runQueuedOwners' catch QUEUED clear)
+    // the last token line: throwNotRunnable's kind test (#106 since land163, #104 since fix171, #102 since rungc-split, #103 on 51f142ea, #101 before, LEDGER #94; before it dyingNode's #99, until 1.6.1 runQueuedOwners' catch QUEUED clear)
     p = plant('(node.flags & 1 /* FLAG_COMPUTED */) === 0) throw', '(node.flags & 1) === 0) throw');
-    assert.deepEqual(checkText(p.text), ['b3 token line #104: undefined != FLAG_COMPUTED (104 lines, want 105)']);
+    assert.deepEqual(checkText(p.text), ['b3 token line #106: undefined != FLAG_COMPUTED (106 lines, want 107)']);
     p = plant('const FLAG_QUEUED = 1 << 2;', 'const FLAG_QUEUED = 1 << 3;');
     assert.deepEqual(checkText(p.text), ['b2 L' + p.L + ': bare FLAG_QUEUED', 'b2 declaration lines 11 != 12']);
 });
@@ -475,7 +480,7 @@ test('141 F2b: the 1.6.2 spellings: a wrong FLAG_DYING or combined value, an unk
     p = plant(K, K.replace('FLAG_DYING', 'FLAG_NOPE'));
     assert.equal(checkText(p.text)[0], 'b1 L' + p.L + ': malformed annotation /* FLAG_COMPUTING | FLAG_NOPE */');
     p = plant(K, K.replace('264 /* FLAG_COMPUTING | FLAG_DYING */', '8 /* FLAG_COMPUTING */'));
-    assert.deepEqual(checkText(p.text), ['b3 token line #' + p.i + ': FLAG_COMPUTING != FLAG_COMPUTING | FLAG_DYING (105 lines, want 105)']);
+    assert.deepEqual(checkText(p.text), ['b3 token line #' + p.i + ': FLAG_COMPUTING != FLAG_COMPUTING | FLAG_DYING (107 lines, want 107)']);
     const V = 'dyingCount = 0, tdWalks = 0,';
     assert.deepEqual(checkText(plant(V, 'dyingCount = 0,').text), ['b4 tdWalks declared by [] != [var]']);
 });
@@ -491,16 +496,16 @@ test('141 F3: `let`, a missing and a doubled declaration of an r1 binding are re
 test('141 F4: a no-op text, an unused or wrong token edit and a text the lexer refuses are red', () => {
     assert.deepEqual(checkNoop(LIVE, LIVE), ['no-op: equals the text it was derived from']);
     assert.deepEqual(checkNoop(LIVE + '\n', LIVE), []);
-    assert.deepEqual(checkText(LIVE, IF_TAIL), ['b3 token line #54: FLAG_QUEUED != FLAG_QUEUED+FLAG_QUEUED (105 lines, want 105)']);
+    assert.deepEqual(checkText(LIVE, IF_TAIL), ['b3 token line #54: FLAG_QUEUED != FLAG_QUEUED+FLAG_QUEUED (107 lines, want 107)']);
     assert.deepEqual(checkText(LIVE, [55, IF_TAIL[1], IF_TAIL[2]]), ['b3 stale TOKEN_EDITS entry: LIVE #55 is FLAG_COMPUTING']);
     // the removed-line form: unused, used on the right text, used on a text that lost another line, stale
-    const at83 = 'b3 token line #83: FLAG_DYING != FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING (105 lines, want 104)';   // rungc-split: the next line is the 1.6.2 three-flag test
-    assert.deepEqual(checkText(LIVE, STALE_LINE), [at83]);
+    const at84 = 'b3 token line #84: FLAG_DYING != FLAG_COMPUTED | FLAG_EFFECT | FLAG_DYING (107 lines, want 106)';   // rungc-split: the next line is the 1.6.2 three-flag test
+    assert.deepEqual(checkText(LIVE, STALE_LINE), [at84]);
     const gone = 'node.flags === 256 /* FLAG_DYING */ && tdWalks === 0';
     assert.deepEqual(checkText(plant(gone, 'node.flags === 256 && tdWalks === 0').text, STALE_LINE), []);
     assert.deepEqual(checkText(plant(THUNK, THUNK.replace('2 /* FLAG_EFFECT */', '2')).text, STALE_LINE),
-        ['b3 token line #81: FLAG_COMPUTING | FLAG_DYING != FLAG_EFFECT (104 lines, want 104)']);
-    assert.deepEqual(checkText(LIVE, [82, ['FLAG_DYING'], []]), ['b3 stale TOKEN_EDITS entry: LIVE #82 is FLAG_COMPUTING | FLAG_DYING']);
+        ['b3 token line #82: FLAG_COMPUTING | FLAG_DYING != FLAG_EFFECT (106 lines, want 106)']);
+    assert.deepEqual(checkText(LIVE, [83, ['FLAG_DYING'], []]), ['b3 stale TOKEN_EDITS entry: LIVE #83 is FLAG_COMPUTING | FLAG_DYING']);
     const p = plant('var globalVersion = 1;', 'var globalVersion = 1 / 1;');
     assert.deepEqual(checkText(p.text), ['LEX L' + p.L + ': slash']);
 });

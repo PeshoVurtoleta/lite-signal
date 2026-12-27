@@ -73,8 +73,8 @@ function kernel(name, find, repl) {
 }
 const BATCH_ANCHOR = '    function batch(fn) {\n        if (batchDepth === 0) {';
 const K_TREE = kernel('tree', null, null);
-const K_CAP = kernel('mut-cap-node', 'policy === "throw" && nodePool.length >= currentNodesCapacity',
-    'policy === "throw" && nodePool.length > currentNodesCapacity');
+const K_CAP = kernel('mut-cap-node', 'policy === "throw" && nodePoolLen >= currentNodesCapacity',
+    'policy === "throw" && nodePoolLen > currentNodesCapacity');
 const K_OB = kernel('mut-ob-batch', BATCH_ANCHOR,
     '    function batch(fn) {\n        if (fn) return fn();\n        if (batchDepth === 0) {');
 const K_THROW = kernel('mut-throw-batch', BATCH_ANCHOR,

@@ -223,10 +223,12 @@ describe("[PIN " + PIN_KEY + ", REPORTED elsewhere] exact BUDGET length table (b
 // cascadeLoop -> teardown). disposeGuarded / cascadeLoop / dispose are INLINEES (TurboFan inlines all three under test/128's dispose driver; Maglev
 // refuses cascadeLoop at 158 > its 100 B limit, ruling Q5, .handoff/rungc-163/b3/coder-B1 trace): gated <= 460 on every node, exact on PIN_KEY
 // (dispose: the module wrapper 14 and createRegistry's dispose(api) 91). tryLeafDispose is a COLD out-of-line body (one call per leaf test; out of
-// line is the design, rungc-split; 563 > 460, so no tier inlines it) with no loop and no call (a stack overflow lands only at its entry): not
+// line is the design, rungc-split; 553 > 460, so no tier inlines it) with no loop and no call (a stack overflow lands only at its entry): not
 // gated against 460, its exact length and its loop / call count are pinned. disposeStale (cold: a stale handle while a cut teardown waits) is
 // never called by the driver, so its length is read from a --no-lazy raw listing. Lengths measured on f966411a (b3 B2 probe, node v26.8.2);
 // 51f142ea had disposeGuarded 328, cascadeLoop 225, dispose 14,109, leafDispose 567, leafDisposeChild 492.
+// land163 (87834874, 1.6.3, node v26.8.2, 2026-12-27): tryLeafDispose 563 -> 553 (its clears of preBatchValue and preBatchEvals went with the two
+// fields); the other four are unchanged.
 const DISPOSE_DRIVER_SRC = [
     "import { signal, computed, effect, dispose, onCleanup } from './Signal.js';",
     "const a = signal(0), b = signal(1), c = signal(2), sink = new Int32Array(1);",
@@ -242,7 +244,7 @@ const DISPOSE_DRIVER_SRC = [
     "",
 ].join("\n");
 const DISPOSE_GATED = ["disposeGuarded", "cascadeLoop", "dispose"], DISPOSE_COLD = ["tryLeafDispose"], DISPOSE_RAW = ["disposeStale"];
-const DISPOSE_LENGTHS = { disposeGuarded: [279], cascadeLoop: [158], dispose: [14, 91], tryLeafDispose: [563], disposeStale: [34] };
+const DISPOSE_LENGTHS = { disposeGuarded: [279], cascadeLoop: [158], dispose: [14, 91], tryLeafDispose: [553], disposeStale: [34] };
 // the raw --print-bytecode listing of the driver (pre: node flags before it); lengths and op names of every function named fn
 function rawBodies(drv, fn, pre = []) {
     const r = spawnSync(process.execPath, [...pre, "--print-bytecode", "--print-bytecode-filter=" + fn, drv], { ...SPAWN, cwd: dirname(drv), env: { ...process.env, NODE_OPTIONS: "" } });

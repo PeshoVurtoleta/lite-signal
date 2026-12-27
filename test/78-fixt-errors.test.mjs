@@ -105,7 +105,7 @@ describe('A3 #42 cycle guard throws CycleError (D2)', () => {
         assert.ok(!(t.e instanceof RangeError), 'not a RangeError: ' + String(t.e).slice(0, 60));
         assert.match(String(t.e && t.e.message), /^CycleError: Circular dependency detected\./);
     });
-    // LEDGER #42 residual (ADDENDUM 2 / 11 B3): the guard fires at depth > nodePool.length, so an eager pool above the
+    // LEDGER #42 residual (ADDENDUM 2 / 11 B3): the guard fires at depth > nodePoolLen, so an eager pool above the
     // pre-walk stack limit overflows before the guard. Flips to CycleError if the guard ever bounds by the stack.
     it('KNOWN #42 residual: eager maxNodes 16384, the A3 P0c cycle still throws RangeError (guard bound is the pool)', () => {
         const r = createRegistry({ maxNodes: 16384 });

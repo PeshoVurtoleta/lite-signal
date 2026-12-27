@@ -51,13 +51,22 @@ function rep(s, a, b, want = 1) {
   if (n !== want) throw new Error("instr: match count " + n + " (want " + want + ") for: " + a.slice(0, 90));
   return want === 0 ? s : s.split(a).join(b);
 }
+// the free-list pop: createNode's, and since 1.6.3 also the copies in signal, computed (`fresh`), signalBox and computedBox (`node`)
+function popHook(s, hook) {
+  const at = "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n", end = "        activeNodes = (activeNodes + 1) | 0;\n";
+  if (!s.includes("        } else node = nodeMiss();\n" + end)) return rep(s, at + "        }\n" + end, at + "            " + hook("node") + "\n        }\n" + end);
+  s = rep(s, at + "        } else node = nodeMiss();\n" + end, at + "            " + hook("node") + "\n        } else node = nodeMiss();\n" + end);
+  for (const v of ["fresh", "node"]) { const p = "if (" + v + " !== null) { freeNodeHead = " + v + ".nextFree; " + v + ".nextFree = null;"; s = rep(s, p, p + " " + hook(v), 2); }
+  return s;
+}
 // ---- verbatim research builders ----
 function instr(src, tag, kind) {   // kind: "base" (HEAD, HEAD2), "d2", "s" (S and controls / ALL)
   let s = src;
   const isS = kind === "s";
   s = rep(s, "export class CapacityError extends Error {\n",
     "const __ps = ((globalThis.__PS || (globalThis.__PS = {}))[" + JSON.stringify(tag) + "] = { pins: 0, spins: 0, unpins: 0, moves: 0, scalls: 0, sunpins: 0, ctlRun: 0, releases: 0, released: 0, sspliced: 0, missDeep: 0, missTop: 0, hw: 0, shw: 0, ce: 0, viol: 0, violSites: {}, handouts: 0, fsMax: 0 });\nexport class CapacityError extends Error {\n");
-  s = rep(s, "        if (policy === \"throw\" && nodePool.length >= currentNodesCapacity) throw new CapacityError(\"nodes\", currentNodesCapacity);\n", "        if (policy === \"throw\" && nodePool.length >= currentNodesCapacity) { __ps.ce++; throw new CapacityError(\"nodes\", currentNodesCapacity); }\n");
+  const LEN = s.includes("nodePoolLen") ? "nodePoolLen" : "nodePool.length";   // 1.6.3: segments, a counter
+  s = rep(s, "        if (policy === \"throw\" && " + LEN + " >= currentNodesCapacity) throw new CapacityError(\"nodes\", currentNodesCapacity);\n", "        if (policy === \"throw\" && " + LEN + " >= currentNodesCapacity) { __ps.ce++; throw new CapacityError(\"nodes\", currentNodesCapacity); }\n");
   s = rep(s, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    let __pinLen = 0, __spLen = 0; const __fs = []; let __fsN = 0;\n");
   s = rep(s, "        for (let i = 0; i < scopeDepth; i++) if (scopeOwners[i] === node) return true;\n        return false;\n    }\n",
     "        for (let i = 0; i < scopeDepth; i++) if (scopeOwners[i] === node) return true;\n        return false;\n    }\n" +
@@ -79,8 +88,7 @@ function instr(src, tag, kind) {   // kind: "base" (HEAD, HEAD2), "d2", "s" (S a
     s = rep(s, "            pinnedHead = node;\n        } else {\n",
       "            pinnedHead = node;\n            __ps.pins++; if ((f & FLAG_COMPUTING) === 0) __ps.spins++; __pinLen++; __hw();\n        } else {\n");
   }
-  s = rep(s, "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n        }\n        activeNodes = (activeNodes + 1) | 0;\n",
-    "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n            __chk(node, 'pop');\n        }\n        activeNodes = (activeNodes + 1) | 0;\n");
+  s = popHook(s, (v) => "__chk(" + v + ", 'pop');");
   s = rep(s, "    function nodeMiss() {\n        let node;\n", "    function nodeMiss() {\n        let node;\n        if (cursorDepth > 0) __ps.missDeep++; else __ps.missTop++;\n");
   s = rep(s, "            node.nextFree = null;\n            return node;\n        }\n        if (policy === \"throw\"",
     "            node.nextFree = null;\n            __chk(node, 'missRel');\n            return node;\n        }\n        if (policy === \"throw\"");
@@ -136,8 +144,7 @@ function instrF(src, tag) {
     "const __psf = ((globalThis.__PS || (globalThis.__PS = {}))[" + JSON.stringify(tag) + "] = { entries: 0, fh: 0, fhSites: {}, catches: 0, catchMv: 0, fclear: 0, fclearMv: 0 });\nexport class CapacityError extends Error {\n");
   s = rep(s, "    var pinnedHead = null;\n", "    var pinnedHead = null;\n    let __fnode = null;\n");
   const H = (site) => "if (node === __fnode) { __psf.fh++; __psf.fhSites." + site + " = (__psf.fhSites." + site + " || 0) + 1; }";
-  s = rep(s, "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n        }\n        activeNodes = (activeNodes + 1) | 0;\n",
-    "            node = freeNodeHead;\n            freeNodeHead = node.nextFree;\n            node.nextFree = null;\n            " + H("pop") + "\n        }\n        activeNodes = (activeNodes + 1) | 0;\n");
+  s = popHook(s, (v) => H("pop").replace("node === __fnode", v + " === __fnode"));
   s = rep(s, "            node.nextFree = null;\n            return node;\n        }\n        if (policy === \"throw\"",
     "            node.nextFree = null;\n            " + H("missRel") + "\n            return node;\n        }\n        if (policy === \"throw\"");
   s = rep(s, "            statPoolGrowths++;   // 1.4: capacity ledger crossed\n        }\n        return node;\n    }\n",

@@ -231,6 +231,10 @@ describe('[A6] [A7] reads and creations in a dead body', () => {
         const o = worldDeadBody((r, o2) => { o2.c = r.computed(() => 1); o2.own = r.ownerOf(o2.c); });
         eq('A7 computed ownerOf', o.own, undefined);
     });
+    it('[A7] computedBox created in a dead body: ownerOf === undefined (pin)', () => {
+        const o = worldDeadBody((r, o2) => { o2.c = r.computedBox(() => 1); o2.own = r.ownerOf(o2.c); });
+        eq('A7 computedBox ownerOf', o.own, undefined);
+    });
     it('[A7] effect created in a dead body: ownerOf === undefined (pin)', () => {
         const o = worldDeadBody((r, o2) => { o2.e = r.effect(() => {}); o2.own = r.ownerOf(o2.e); });
         eq('A7 effect ownerOf', o.own, undefined);

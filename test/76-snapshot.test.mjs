@@ -181,7 +181,7 @@ test("snapshot/restore: signalBox + computedBox round-trip", () => {
     const bx = src.signalBox(7);
     const cbx = src.computedBox(() => bx.get() + 1);
     assert.equal(cbx.get(), 8);
-    // D-A: box nodes report 160 / 129 on op 1 (FLAG_BOX 128 set at createNode).
+    // D-A: box nodes report 160 / 129 on op 1 (FLAG_BOX 128, set by the box constructors).
     assert.deepEqual(created.map((e) => e[1]), [F_SIGNAL_BOX, F_COMPUTED_BOX]);
 
     const bxId = src.nodeId(bx), cbxId = src.nodeId(cbx);
@@ -1095,7 +1095,7 @@ describe("A9 round 2 -- restore input law", () => {
         const out = (f) => { try { return f(); } catch (e) { return e.constructor.name + ": " + e.message; } };
         G.a.set(5); K.a.set(5);
         const lv = out(() => G.c2());
-        // FIX-T A1 / D2 = G-a (b102, LEDGER #42): the cyclic pre-walk throws CycleError at depth > nodePool.length
+        // FIX-T A1 / D2 = G-a (b102, LEDGER #42): the cyclic pre-walk throws CycleError at depth > nodePoolLen
         // instead of overflowing the stack (b101-before: RangeError, the probe 0c class). D-N itself is unchanged.
         assert.match(lv, /^Error: CycleError: Circular/, "live throws the pre-walk CycleError (was RangeError until b101)");
         assert.equal(out(() => K.c2()), lv);

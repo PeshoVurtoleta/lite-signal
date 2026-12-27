@@ -5,7 +5,7 @@
  * under test (../Signal.js, or LS_ENGINE=<absolute Signal.js>), and, where the spec gives it, also pins the reference tuple as a
  * literal (copied from the logs of the reference run, gaps-r3-blackbox.log / gaps-r2.log / p2.out -- not from the engine).
  * A row titled "kills M-..." is red on that mutant (ids of .handoff/rungc-split/fuzz/mutants-t.json); other rows are regression pins.
- * Both texts get the same instrumentation: a peek installed after `const linkPool = [];` and an entry hook at runDyingCleanup.
+ * Both texts get the same instrumentation: a peek installed where the pools are built (peekAt) and an entry hook at runDyingCleanup.
  * A11's GC part runs in a child of this file (self-spawn with --expose-gc, SIGKILL timeout).
  * A13 (burst 5): stats() kind counters after leaf disposals (kills X-KIND, tryLeafDispose `statSignals--` -> `statEffects--`);
  * its second row pins teardown descent only (r.dispose(owner) runs teardown, not cascadeLoop / the leaf path; ruling Q-B5-3).
@@ -28,9 +28,11 @@ const one = (t, a, b) => { const n = t.split(a).length - 1; if (n !== 1) throw n
 let instance = 0;
 const loadText = (t) => import("data:text/javascript;base64," + Buffer.from(t.replace(WATCH_LINE, "") + "\n// test/151 instance " + ++instance, "utf8").toString("base64"));
 // the limit lowered at every charge site / second step (no count check: the frozen 51f142ea has a different number of sites)
+const LEN = (t) => t.includes("nodePoolLen") ? "nodePoolLen" : "nodePool.length";
 const lowerText = (t, low) => {
-    if (!t.includes(CHARGE) || !t.includes(SECOND)) throw new Error("budget anchors missing");
-    return t.split(CHARGE).join("tdBudget = " + low + " + nodePool.length;").split(SECOND).join("tdBudget + " + low + " - ((nodeSeq - tdSeq) | 0)");
+    const CH = CHARGE.replace("nodePool.length", LEN(t));
+    if (!t.includes(CH) || !t.includes(SECOND)) throw new Error("budget anchors missing");
+    return t.split(CH).join("tdBudget = " + low + " + " + LEN(t) + ";").split(SECOND).join("tdBudget + " + low + " - ((nodeSeq - tdSeq) | 0)");
 };
 
 // ---- A11 child (self-spawn): FinalizationRegistry on the scheduler fn and the scheduler thunk ------------------------------------------
@@ -72,10 +74,13 @@ const GP = globalThis.__gp = { k: -1, at() { if (GP.k >= 0 && GP.k-- === 0) thro
 const PEEK = "const linkPool = []; globalThis.__gp.peek = () => ({ dyingCount, tdWalks, tdOpen, tdFresh, tdBudget, tdSeq, nodeSeq, batchDepth, activeNodes, activeLinks, activeQueueLen });" +
     " globalThis.__gp.idx = (h) => { const n = liveNode(h); return n === undefined ? -1 : nodePool.indexOf(n); };" +
     " globalThis.__gp.slot = (i) => { const n = nodePool[i]; return { scheduler: n.scheduler, schedulerThunk: n.schedulerThunk, flags: n.flags }; };";
+const SEGMENTS = (t) => t.includes("var seg = null;"), L0 = "        freeLinkHead = l0;\n    }\n";   // 1.6.3: nodes in segments, no linkPool array: the peek collects the eager links
+const peekAt = (t, peek, put) => SEGMENTS(t) ? put(t, L0, L0 + "const linkPool = []; for (let l = freeLinkHead; l !== null; l = l.nextFree) linkPool.push(l);\n" +
+    peek.replace("const linkPool = [];", "").replaceAll("nodePool.indexOf", "nodePool.flat().indexOf").replaceAll(", nodePool)", ", nodePool.flat())").replaceAll("nodePool[i]", "nodePool.flat()[i]")) : put(t, "const linkPool = [];", peek);
 function instrument(text, low) {
     let t = low === undefined ? text : lowerText(text, low);
     t = one(t, "function runDyingCleanup(node, errs) {", "function runDyingCleanup(node, errs) { globalThis.__gp.at();");
-    return one(t, "const linkPool = [];", PEEK);
+    return peekAt(t, PEEK, one);
 }
 const mods = new Map();
 async function mod(which, low) {
@@ -179,7 +184,7 @@ describe("[A9] G2 / G3: a stale handle disposed while a cut-short teardown exist
 // ---- A10: p2 (review r3 Q2R), verbatim shape ------------------------------------------------------------------------------------------------
 const PEEK2 = "const linkPool = [];\nglobalThis.__pk = () => ({ batchDepth, tdWalks, tdOpen, tdFresh, tdBudget, tdSeq, nodeSeq, activeNodes, activeLinks });";
 async function loadP2(text, low) {
-    let t = text.replace(WATCH_LINE, "").replace("const linkPool = [];", PEEK2);
+    let t = peekAt(text.replace(WATCH_LINE, ""), PEEK2, one);
     if (low) t = lowerText(t, low);
     return import("data:text/javascript;base64," + Buffer.from(t + "\n//p2 " + ++instance).toString("base64"));
 }

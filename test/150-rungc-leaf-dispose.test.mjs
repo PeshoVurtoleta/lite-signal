@@ -8,7 +8,7 @@
  *            "fixture identity" row fails the file unless its sha256/8 is 3c4f590e.
  *   engine = ../Signal.js, or LS_ENGINE=<absolute Signal.js> (a mutant; the override is printed).
  * Both texts are loaded as module instances of their own (data: URL, the Watch.js re-export dropped) with the same instrumentation:
- *   - a peek installed in createRegistry (after `const linkPool = [];`): the closure state the PLAN's FIELD TABLE names (batchDepth,
+ *   - a peek installed in createRegistry (peekAt: where the pools are built): the closure state the PLAN's FIELD TABLE names (batchDepth,
  *     disposeDepth, td*, nodeSeq, dyingCount, queue length, scopeDepth) and the first 8 slots of the free-node, free-link and pinned
  *     chains as pool INDICES (comparable across builds); node(h) = slot, flags, gen, owner slot, dep link slots of a live handle.
  *     The peek belongs to the LAST registry created: every row makes one registry.
@@ -19,7 +19,7 @@
  *   - the peek masks tdSeq ("~" while tdWalks === 0) and tdBudget ("~" while tdOpen === 0 && tdFresh === 0) on BOTH builds when the
  *     engine has tryLeafDispose: 3c4f590e's leaf prologue writes them, tryLeafDispose does not, and no reader sees either there (PLAN-
  *     DELTA-b3 Q2R proof; the fuzz RG_MASK_TD rule).
- *   - A3 only: the R-7 limit 500000 lowered to 5000 (LOW_LIMIT) at every charge site (`tdBudget = 500000 + nodePool.length;`:
+ *   - A3 only: the R-7 limit 500000 lowered to 5000 (LOW_LIMIT) at every charge site (`tdBudget = 500000 + <pool length>;`, see LEN:
  *     3 sites in 3c4f590e and in the engine, 4 on 51f142ea with leafDispose's prologue) and the 2 second-step sites; each count is
  *     asserted per build.
  * A6 GC runs in a child of this file (self-spawn, --max-old-space-size pinned, timeout + SIGKILL). A6 pins the steady-state net
@@ -148,9 +148,12 @@ const PEEK = "const linkPool = [];\n" +
     "globalThis.__b3.node = (h) => { const n = liveNode(h); if (n === undefined) return null; const d = [];" +
     " for (let l = n.headDep; l !== null; l = l.nextDep) d.push(linkPool.indexOf(l));" +
     " return { slot: nodePool.indexOf(n), flags: n.flags, gen: n.gen, owner: n.owner === null ? -1 : nodePool.indexOf(n.owner), deps: d, sub: n.headSub !== null }; };";
+const SEGMENTS = (t) => t.includes("var seg = null;"), L0 = "        freeLinkHead = l0;\n    }\n";   // 1.6.3: nodes in segments, no linkPool array: the peek collects the eager links
+const peekAt = (t, peek, put) => SEGMENTS(t) ? put(t, L0, L0 + "const linkPool = []; for (let l = freeLinkHead; l !== null; l = l.nextFree) linkPool.push(l);\n" +
+    peek.replace("const linkPool = [];", "").replaceAll("nodePool.indexOf", "nodePool.flat().indexOf").replaceAll(", nodePool)", ", nodePool.flat())").replaceAll("nodePool[i]", "nodePool.flat()[i]")) : put(t, "const linkPool = [];", peek);
 const ENTRIES = { teardown: "function teardown(n, errs) {", runDyingCleanup: "function runDyingCleanup(node, errs) {", leafTop: "function leafDispose(node) {", leafChild: "function leafDisposeChild(node) {" };
 function instrument(text, sites) {
-    let t = rep(text, "const linkPool = [];", PEEK);
+    let t = peekAt(text, PEEK, rep);
     for (const s of sites) {
         if (T_LEAF && s === "leafChild") continue;   // tryLeafDispose: one hook, after the shape test; tdWalks names the caller
         if (T_LEAF && s === "leafTop") { t = rep(t, T_ANCHOR, T_ANCHOR + ' globalThis.__b3.at(tdWalks === 0 ? "leafTop" : "leafChild");'); continue; }
@@ -159,7 +162,8 @@ function instrument(text, sites) {
     return t;
 }
 const CHARGE = "tdBudget = 500000 + nodePool.length;", SECOND = "tdBudget + 500000 - ((nodeSeq - tdSeq) | 0)";
-const lowered = (text, charges) => rep(rep(text, CHARGE, "tdBudget = " + LOW_LIMIT + " + nodePool.length;", charges), SECOND, "tdBudget + " + LOW_LIMIT + " - ((nodeSeq - tdSeq) | 0)", 2);
+const LEN = (t) => t.includes("nodePoolLen") ? "nodePoolLen" : "nodePool.length";
+const lowered = (text, charges) => rep(rep(text, CHARGE.replace("nodePool.length", LEN(text)), "tdBudget = " + LOW_LIMIT + " + " + LEN(text) + ";", charges), SECOND, "tdBudget + " + LOW_LIMIT + " - ((nodeSeq - tdSeq) | 0)", 2);
 const C_SITES = HAS_LEAF ? ["teardown", "runDyingCleanup", "leafTop", "leafChild"] : ["teardown", "runDyingCleanup"];
 const IB = await load(instrument(BEFORE, ["teardown", "runDyingCleanup"])), IC = await load(instrument(CAND, C_SITES));
 const LB = await load(instrument(lowered(BEFORE, 3), ["teardown", "runDyingCleanup"])), LC = await load(instrument(lowered(CAND, OLD_LEAF ? 4 : 3), C_SITES));
@@ -194,7 +198,7 @@ describe("fixture identity", () => {
         assert.equal((BEFORE.match(anchor(CHARGE)) ?? []).length, 3);
         if (!OVERRIDE) {
             assert.ok(T_LEAF && !OLD_LEAF, "the engine has tryLeafDispose, not leafDispose");
-            assert.equal((CAND.match(anchor(CHARGE)) ?? []).length, 3);
+            assert.equal((CAND.match(anchor(CHARGE.replace("nodePool.length", LEN(CAND)))) ?? []).length, 3);
         }
     });
 });
@@ -393,7 +397,7 @@ describe("[A6] leaf cycles: steady net |eng - before| <= 0.05 B/op, allocation f
 });
 
 // ---- A7: rung A and the excluded shapes ---------------------------------------------------------------------------------------------------
-// every row returns the pool order, the next createNode slot (a fresh signal), the pinned chains and the td* state; equal to 3c4f590e
+// every row returns the pool order, the next slot the pool hands out (a fresh signal), the pinned chains and the td* state; equal to 3c4f590e
 const after = (r) => { const p = peek(); const x = r.signal(0); return { p, next: node(x).slot, live: live(r) }; };
 describe("[A7] rung A / excluded shapes: pool order, next slot and pins equal to 3c4f590e", () => {
     it("top level, headSub != null (rung A; kills M-HS)", () => {

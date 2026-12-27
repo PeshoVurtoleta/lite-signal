@@ -168,8 +168,9 @@ const load = async (text, id) => {
 // 1.6.2 banner re-pin (release): 9e0e6d9b -> 3c4f590e (Signal.js line 2 v1.6.1 -> v1.6.2, same byte length); thunkgen 359890cb -> b7fc1955 (same cut)
 // rungc-163 re-pin (leaf dispose, tryLeafDispose): 3c4f590e -> 2e533b81; thunkgen b7fc1955 -> 0f25f170 (same cut, the ANCHOR line unchanged, == test/45 T-SC-thunkgen)
 // fix171 re-pin (resetWalk parks orphan dying nodes, LEDGER #171): 2e533b81 -> 7e0b1378; thunkgen 0f25f170 -> 14c919ff (same cut, the ANCHOR line unchanged, == test/45 T-SC-thunkgen)
-describe('KERNEL: dead scheduled thunk on the frozen tree (7e0b1378)', () => {
-    it('frozen tree sha256/8 is 7e0b1378', () => assert.equal(sha8(SRC), '7e0b1378'));
+// land163 re-pin (2026-12-27, 1.6.3: nodes in segments, links without an array): 7e0b1378 -> 87834874; thunkgen 14c919ff -> 9dd3f4c0 (same cut, the ANCHOR line unchanged, == test/45 T-SC-thunkgen)
+describe('KERNEL: dead scheduled thunk on the frozen tree (87834874)', () => {
+    it('frozen tree sha256/8 is 87834874', () => assert.equal(sha8(SRC), '87834874'));
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivers no body, successor B runs its own', async () => {
             const K = await load(SRC, 'ctl-' + phase);
@@ -197,9 +198,9 @@ const ANCHOR = '                    if (node.gen === gen && (node.flags & 2 /* F
 const REPL = '                    if ((node.flags & 2 /* FLAG_EFFECT */) !== 0) executeEffect(node);\n';
 
 describe('MUTANT: thunkgen (drop `node.gen === gen && `) is caught by the stale-thunk shape', () => {
-    it('anchor occurs exactly once; mutant sha256/8 is 14c919ff', () => {
+    it('anchor occurs exactly once; mutant sha256/8 is 9dd3f4c0', () => {
         assert.equal(count(SRC, ANCHOR), 1);
-        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '14c919ff');
+        assert.equal(sha8(SRC.replace(ANCHOR, () => REPL)), '9dd3f4c0');
     });
     for (const phase of ['first-run', 'rerun']) {
         it('srec ' + phase + ': dead A delivery runs successor B body (A->B+1, B->0)', async () => {

@@ -27,7 +27,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { CHARGES, CYCLE, LOW_LIMIT, OVERRIDE, PTR, TEXT, grow, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
+import { CHARGES, CYCLE, LOW_LIMIT, OVERRIDE, POOL_LEN, PTR, TEXT, grow, load, lowered, rep, tr } from "./fixtures/dispose/kit.mjs";
 
 // ---- the copies -------------------------------------------------------------------------------------------------------------------------
 const FP = globalThis.__ls153 = { site: "", hits: 0 };
@@ -602,7 +602,7 @@ describe("where an operation ends", () => {
 // ---- must-fail controls -----------------------------------------------------------------------------------------------------------------
 const END = "tdFresh = tdOpen;   // the operation is over", GONE = "// the operation is over";
 const START = "let passes = 0;";
-const CHARGE_LOW = "tdBudget = 5000 + nodePool.length;", VARS = "var tdOpen = 0, tdFresh = 0, tdBudget = 0;";
+const CHARGE_LOW = "tdBudget = 5000 + " + POOL_LEN + ";", VARS = "var tdOpen = 0, tdFresh = 0, tdBudget = 0;";
 const REGISTRY = "var dyingHead = null, dyingCount = 0, tdWalks = 0, tdSeq = 0;";
 const LEAF = "tryLeafDispose(node)) { tdFresh = tdOpen; return; }", BLOCK = "finally { disposeDepth--; tdFresh = tdOpen; }";
 const CHARGE_IF = "if (tdOpen === 0 && tdFresh === 0) { tdFresh = 1;";
@@ -664,7 +664,7 @@ const MUTANTS = [
         "markDownstream(node); tdFresh = tdOpen; if (batchDepth === 0) flushEffects(); };"), ["W7", "W8", "E4"]],
     ["CASCADE: every cascadeOwned ends, inside a batch or a flush too", (t) => rep(t, "if (top) { cascadeBatch = 0;",
         "tdFresh = tdOpen; if (top) { cascadeBatch = 0;"), ["C1", "C3", "L4"]],
-    ["BUDGET: one node more", (t) => rep(t, CHARGE_LOW, "tdBudget = 5001 + nodePool.length;", CHARGES),
+    ["BUDGET: one node more", (t) => rep(t, CHARGE_LOW, "tdBudget = 5001 + " + POOL_LEN + ";", CHARGES),
         ["sensor: B is exact, B + 1 trips", "sensor: B - 1", "E10"]],
     ["PINGATE: pins are released only while an operation is open", (t) => rep(t, RELEASE,
         "if (tdFresh !== 0 && pinnedHead !== null && cursorDepth === 0) releasePinned();"), ["P2"]],

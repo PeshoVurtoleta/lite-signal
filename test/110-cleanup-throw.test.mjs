@@ -469,14 +469,14 @@ const FLAGS_QUEUED_STALE = 68;   // FLAG_QUEUED 4 | FLAG_STALE_READ 64
 const CYCLE_TEXT = "CycleError: dispose did not settle (a cleanup or listener keeps adding children to the node)";   // R-7
 // The engine with the limit of a disposal (R-7) lowered from 500,000 to 5,000 new nodes.
 async function lowLimitEngine() {
-    const src = readFileSync(new URL(ENGINE_URL), "utf8"), charge = "tdBudget = 500000 + nodePool.length;";
+    const src = readFileSync(new URL(ENGINE_URL), "utf8"), charge = "tdBudget = 500000 + nodePoolLen;";
     // 3 charge sites (disposeNode, cascadeOwned, resetRounds); 51f142ea's leafDispose prologue was a 4th (tryLeafDispose has none)
     const sites = /\bfunction leafDispose\(/.test(src) ? 4 : 3;
     assert.equal(src.split(charge).length, sites + 1, "the limit is charged at " + sites + " places");
     const dir = mkdtempSync(join(tmpdir(), "lite110-"));
     try {
         writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-        writeFileSync(join(dir, "Signal.js"), src.replaceAll(charge, "tdBudget = 5000 + nodePool.length;"));
+        writeFileSync(join(dir, "Signal.js"), src.replaceAll(charge, "tdBudget = 5000 + nodePoolLen;"));
         copyFileSync(new URL("./Watch.js", ENGINE_URL), join(dir, "Watch.js"));
         return await import(pathToFileURL(join(dir, "Signal.js")).href);
     } finally { rmSync(dir, { recursive: true, force: true }); }

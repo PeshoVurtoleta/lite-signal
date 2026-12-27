@@ -529,9 +529,9 @@ const A_NS_OBS = '        if (currentObserver !== null) return 3;\n';
 
 // T-cap-* anchors in the LIVE Signal.js (base tree 91c507df (ARG-E1 B3 re-pin: the ARG-E1 F3 / F8 engine; was e26168ce (AUD-E2b B2), ca39e1f4 (AUD-E1 B2b), c8f6cd1e (b176 B2b), d235e505 (b165 G2), ea0b64d1); .handoff/b139-evidence/b1b/mkmut.mjs, each 1x).
 // The node-pool cap test under onCapacityExceeded 'throw' (T-cap-node: >= -> >, one node past the cap).
-const A_CAP_NODE = 'policy === "throw" && nodePool.length >= currentNodesCapacity';
+const A_CAP_NODE = 'policy === "throw" && nodePoolLen >= currentNodesCapacity';
 // The link-pool cap test under 'throw' (T-cap-link: >= -> >).
-const A_CAP_LINK = 'policy === "throw" && linkPool.length >= currentLinkCapacity';
+const A_CAP_LINK = 'policy === "throw" && linkPoolLen >= currentLinkCapacity';
 // The 16x link ceiling under 'grow' (T-cap-ceiling: * 16 -> * 17).
 const A_CAP_CEIL = 'const maxLinkLimit = currentLinkCapacity * 16;';
 // T-cap-residue: teardown's return of a dying node's dep link to the pool. 1.6.1's disposeNode called freeLink for it, and the
@@ -1247,10 +1247,10 @@ export const CONTROLS = deepFreeze([
     // node / link: the throw-policy cap test lets one more slot in: the predicted CapacityError does not happen.
     M('T-cap-node', 'tree', CAP_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O6 lane=CAPACITY sig=expected-escape-missing known=none'],
-    }, { patches: [[A_CAP_NODE, 'policy === "throw" && nodePool.length > currentNodesCapacity']] }),
+    }, { patches: [[A_CAP_NODE, 'policy === "throw" && nodePoolLen > currentNodesCapacity']] }),
     M('T-cap-link', 'tree', CAP_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O6 lane=CAPACITY sig=expected-escape-missing known=none'],
-    }, { patches: [[A_CAP_LINK, 'policy === "throw" && linkPool.length > currentLinkCapacity']] }),
+    }, { patches: [[A_CAP_LINK, 'policy === "throw" && linkPoolLen > currentLinkCapacity']] }),
     // ceiling: the grow-policy link ceiling moves 16x -> 17x: the predicted ceiling CapacityError does not happen.
     M('T-cap-ceiling', 'tree', CAP_ENV, ['--smoke'], {
         exit: 1, kind: 'match', lines: [], specs: ['oracle=O6 lane=CAPACITY sig=expected-escape-missing known=none'],
