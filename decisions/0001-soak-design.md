@@ -463,6 +463,12 @@ gV rewrite"; its spec is not keyed on known= / sig=, so a DIV-F29 entry leaves i
   and `NIGHTLY_CEIL` [1, 6, 3] (the literal retires again at `/release 1.6.3`). Push triggers: soak-nightly.yml
   [1.6.2-dev, 1.6.3-dev]; ci.yml [main, 1.6.2-dev, 1.6.3-dev]; 1.6.1-dev is dropped. The maintainer creates 1.6.3-dev from the
   release commit in the same push that moves main, for the same reason as above. The workflow-sync step is unchanged.
+- Amendment 2026-12-28 (release 1.6.3, the rule of D-rel161-2): the amendment above stays as the record. The schedule-keyed
+  checkouts now set `ref: ${{ github.event_name == 'schedule' && '1.6.4-dev' || '' }}`; test/47 `NIGHTLY_BRANCH` is '1.6.4-dev'
+  and `NIGHTLY_CEIL` [1, 6, 4] (the literal retires again at `/release 1.6.4`). Push triggers: soak-nightly.yml
+  [1.6.3-dev, 1.6.4-dev]; ci.yml [main, 1.6.3-dev, 1.6.4-dev]; 1.6.2-dev is dropped. The 1.6.3 work was committed on
+  1.6.2-dev, so the maintainer pushes the release commit to 1.6.3-dev first (a fast-forward), then to main and the new
+  1.6.4-dev together. The workflow-sync step is unchanged.
 
 ### 14. Amendment 2026-10-25 (b109): DIV-F5 fixed, soak closure
 

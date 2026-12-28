@@ -4,19 +4,22 @@ All notable changes to `@zakkster/lite-signal` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] -- 1.6.3
+## [1.6.3] -- 2026-12-28
 
 1.6.3 changes how a node is created and makes disposing a plain leaf node faster (measured on 2e533b81, see "Speed --
 leaf dispose"). No export, type or signature changes, and no new option. Behaviour equals 1.6.2 except one internal
-counter, one `reset()` fix and the differences listed under "Changed -- engine: node creation". One cost measured for the
-leaf change: disposing children that have cleanups was about 2 % slower than on 1.6.2. The creation change was timed
-against 7e0b1378, the unreleased 1.6.3 state before this change; two rows of that run are undecided (see "Speed --
-creation"). 1.6.2 was not in that run.
+counter, one `reset()` fix and the differences listed under "Changed -- engine: node creation".
+
+Speed against 1.6.2, one run on one machine (38 rows, two Node versions, see "Speed -- 1.6.3 against 1.6.2 and 1.6.1"):
+creating signals in a new registry takes 19 % less time on Node 26 and 33 % less on Node 24; disposing plain leaf effects takes 35 to
+37 % less. Known costs: on Node 24, disposing children that have cleanups is about 2 % slower and creating and disposing
+effects with 4 dependencies about 1.5 % slower; and one row (the exported `signal()` in a reused registry, Node 26) reads
+slower when the benchmark forces a garbage collection before each sample.
 
 The engine is `Signal.js` 87834874: 7e0b1378 plus the node creation change. 7e0b1378 is 2e533b81 (commit f864f19) plus
 the `reset()` fix below; it changes only the internal function `resetWalk` against 2e533b81 (REPORTED under Fixed below).
-"Speed -- leaf dispose" measured 2e533b81 against 1.6.2 (`Signal.js` 3c4f590e) and against 1.6.1 (636fa1c9), not the
-engine that ships.
+"Speed -- leaf dispose" and "Speed -- creation" measured steps on the way (2e533b81, and 894da73a against 7e0b1378); "Speed --
+1.6.3 against 1.6.2 and 1.6.1" measured the engine that ships.
 
 ### Changed -- engine: leaf dispose fast path (rung C)
 
@@ -61,7 +64,7 @@ engine that ships.
   planted throws only, no real overflow was swept). One in the capacity-doubling loop after the refill can
   still lose one node or link, as in 7e0b1378.
 - **Tests.** New `test/154-segment-pool-and-handles.test.mjs` (215 tests with `--expose-gc`; 213 and 2 skipped without);
-  `test/152` +7; `test/113` +1. The suite holds 6081 tests (summed per file, not one run); 19 are
+  `test/152` +7; `test/113` +1. The suite held 6081 tests when this change landed (summed per file, not one run); 19 are
   skipped on macOS, Node 26.8.2, without `--expose-gc`; the skip count depends on the host.
 - **Updated for the new engine** (pins, anchors, field names or comments): `test/26`, `29`, `45`, `64`, `65`, `76`, `78`,
   `82`, `89`, `95`, `100`, `110`, `113`, `114`, `118`, `123`, `127`, `139`, `140`, `141`, `144`, `147`, `150`, `151`,
@@ -80,6 +83,100 @@ engine that ships.
 - **Gate.** New `test/152-orphan-dying-reset.test.mjs`, 30 tests (plain `node --test`: 29 pass, 1 skipped because R9 needs `--expose-gc`; with `--expose-gc`: 30 pass). A one-shot plant in a staged copy throws a marked error inside teardown's try and the staged catch rethrows it untouched (the skipped catch), in four shapes: the top node after its cleanups (the CI shape), the top node plus the child it had just entered, a chain of three, and the CI signature during `reset()`; plus a nested-`reset()` row, a retention row (lite-leak), a row where the scan itself overflows and a row with a dying child in pool slot 0 under a dying owner. On 2e533b81 and 3c4f590e 9 tests are red with `--expose-gc` (7 rows: R1-R4, A2, R9, R11), 8 without it (R9 is skipped); R4 is `["threw","1/0","ok","1/0"]` (the CI signature) there and `["threw","0/0","ok","0/0"]` fixed. 10 named mutants of the fix are each killed by a named row. No allocation claim is made.
 - **Reproduction (REPORTED, untimed, 2026-12-21).** Counts of fresh processes on an Ubuntu VM with x64 node under Rosetta, node v22.23.5 and v26.13.1, both engines; arms run one after another per VM boot, not interleaved; host PRELIMINARY except one QUIET step: 29 reds in 1350 runs with OSR on, 0 in 900 with `--no-use-osr`. Not reproduced on macOS arm64 or Linux arm64. Not a gate.
 - **Open (LEDGER #172).** Moving teardown's walk loop out of the frame that holds its try/catch is a separate research item, not part of this fix.
+
+### Speed -- 1.6.3 against 1.6.2 and 1.6.1
+
+REPORTED, one strict run of the shipped engine (`Signal.js` 87834874) against 1.6.2 (3c4f590e) and 1.6.1 (636fa1c9),
+2026-12-28 00:35Z to 06:14Z, 76 holds (38 rows on Node 26.8.2 and on 24.15.0), 40 to 88 rounds per row, Apple M4 Pro, macOS,
+AC power, 99.87 % intervals. A/A pairs off 1: 0 of 114 on Node 26, 1 of 114 on Node 24 (`.handoff/ab163/strict/REPORT.md`).
+A measurement on one machine, not a guarantee. Ratio = 1.6.3 / the older version, below 1 is faster. A difference counts only
+if its interval excludes 1 and the ratio is at least 1 % away. The table shows the median ratio. "New registry", "refilled", "warm"
+and "boxes" are explained in "Speed -- creation". Where processes fell into two speed states the verdict uses four ratios
+(median, mean, fast and slow quarter), so it can differ from what the median alone says.
+
+**One row crossed the release limit** (3 % slower than 1.6.2 on either Node): WSIGX on Node 26, explained below. The
+maintainer released with it open (2026-12-28).
+
+| Row | What | Node 26.8.2 | Node 24.15.0 |
+|---|---|---|---|
+| NSIG | new registry: signals | 0.8107 [0.8043, 0.8151] FASTER | 0.6666 [0.6582, 0.6721] FASTER |
+| NCOM | new registry: computeds | 0.8778 [0.8720, 0.8819] FASTER | 0.8445 [0.8404, 0.8542] FASTER |
+| NEFF | new registry: effects | 0.8744 [0.8710, 0.8795] FASTER | 0.9202 [0.9154, 0.9248] FASTER |
+| NBOX | new registry: boxes | 0.9224 [0.9147, 0.9274] FASTER | 0.8960 [0.8922, 0.9003] FASTER |
+| OSIG | refilled: signals | 0.9221 [0.9143, 0.9286] FASTER | 0.9095 [0.9041, 0.9172] FASTER |
+| OCOM | refilled: computeds | 0.9220 [0.9094, 0.9440] FASTER | 0.8948 [0.8841, 0.9013] FASTER |
+| OEFF | refilled: effects | 0.9346 [0.9223, 0.9457] FASTER | 0.9008 [0.8782, 0.9111] FASTER |
+| OBOX | refilled: boxes | 0.8735 [0.8680, 0.8780] FASTER | 0.7298 [0.7225, 0.7364] FASTER |
+| WSIG | warm: signals | 0.9562 [0.9482, 0.9605] FASTER | 0.9520 [0.9420, 0.9620] FASTER |
+| WCOM | warm: computeds | 0.9833 [0.9729, 0.9901] FASTER (under 3 %) | 0.9832 [0.9678, 0.9960] INCONCLUSIVE |
+| WEFF | warm: effects | 1.0007 [0.9951, 1.0061] NO CHANGE | 1.0012 [0.9950, 1.0106] INCONCLUSIVE |
+| WBOX | warm: boxes | 0.9590 [0.9481, 0.9707] FASTER | 0.6582 [0.6448, 0.6699] FASTER |
+| WSIGX | warm, exported `signal()` | 1.2895 [1.2566, 1.3070] SLOWER | 0.9757 [0.9681, 0.9854] FASTER |
+| WCOMX | warm, exported `computed()` | 0.9752 [0.9664, 0.9874] FASTER | 0.9810 [0.9675, 0.9901] FASTER |
+| WEFFX | warm, exported `effect()` | 1.0003 [0.9850, 1.0202] NO CHANGE | 0.9933 [0.9859, 1.0024] NO CHANGE |
+| WBOXX | warm, exported boxes | 0.9275 [0.9193, 0.9390] FASTER | 0.6375 [0.6252, 0.6476] FASTER |
+| CREATE | effects with 1 dependency, create + dispose | 0.8337 [0.8273, 0.8405] FASTER | 0.8499 [0.8389, 0.8592] FASTER |
+| KL1 | dispose of effects with 1 dependency | 0.6303 [0.6252, 0.6356] FASTER | 0.6378 [0.6303, 0.6475] FASTER |
+| KL1X | the same, exported `dispose()` | 0.6360 [0.6321, 0.6405] FASTER | 0.6326 [0.6259, 0.6373] FASTER |
+| KL2X | 2 dependencies, exported `dispose()` | 0.6509 [0.6412, 0.6563] FASTER | 0.6381 [0.6287, 0.6474] FASTER |
+| N1 | dispose, 512 single effects | 0.6267 [0.6221, 0.6329] FASTER | 0.6379 [0.6285, 0.6466] FASTER |
+| CD2 | create + dispose, 2 dependencies | 0.8249 [0.8095, 0.8396] FASTER | 0.8262 [0.8189, 0.8407] FASTER |
+| CD4 | create + dispose, 4 dependencies | 0.9963 [0.9908, 1.0054] NO CHANGE | 1.0148 [1.0058, 1.0263] SLOWER (under 3 %) |
+| FEW | owner re-run, 3 children | 0.9281 [0.9167, 0.9387] FASTER | 0.9528 [0.9337, 0.9636] FASTER |
+| MANY | owner re-run, 200 children | 0.9253 [0.9166, 0.9343] FASTER | 0.9400 [0.9282, 0.9492] FASTER |
+| CLEANUP | owner re-run, children with cleanups | 1.0079 [0.9980, 1.0160] NO CHANGE | 1.0229 [1.0011, 1.0376] SLOWER |
+| NESTED | owner re-run, two levels | 1.0037 [0.9898, 1.0167] NO CHANGE | 1.0059 [0.9950, 1.0156] NO CHANGE |
+| DEEP | dispose of a chain 40 deep | 1.0086 [0.9823, 1.0242] NO CHANGE | 0.9826 [0.9640, 1.0203] INCONCLUSIVE |
+| SETCH | signal write + `peek()` | 0.9978 [0.9956, 1.0011] NO CHANGE | 0.9981 [0.9960, 1.0011] NO CHANGE |
+| BOXCH | box write + `peek()` | 0.9966 [0.9890, 1.0078] NO CHANGE | 1.0024 [0.9942, 1.0105] NO CHANGE |
+| BOXOB | box write that runs an effect | 0.9890 [0.9764, 1.0059] NO CHANGE | 0.9981 [0.9944, 1.0064] NO CHANGE |
+| SIGOB | signal write that runs an effect | 1.0092 [0.9952, 1.0205] NO CHANGE | 1.0039 [0.9933, 1.0211] NO CHANGE |
+| CPK | computed `peek()`, nothing changed | 0.9986 [0.9945, 1.0038] NO CHANGE | 0.9996 [0.9962, 1.0059] NO CHANGE |
+| CPW | signal write, then computed `peek()` | 0.9848 [0.9762, 0.9909] FASTER (under 3 %) | 1.0037 [0.9826, 1.0170] VOID |
+| UPD | signal `update(fn)` | 1.0002 [0.9961, 1.0043] NO CHANGE | 0.9988 [0.9960, 1.0045] NO CHANGE |
+| PROP | write through a computed to an effect | 1.0020 [0.9932, 1.0085] NO CHANGE | 0.9965 [0.9917, 1.0070] NO CHANGE |
+| SETEQ | signal write of the same value | 0.9990 [0.9952, 1.0026] NO CHANGE | 0.9997 [0.9969, 1.0033] NO CHANGE |
+| BOXEQ | box write of the same value | 0.9975 [0.9954, 1.0022] NO CHANGE | 1.0068 [1.0028, 1.0119] NO CHANGE |
+
+- **Counts against 1.6.2.** Node 26: 22 rows faster, 15 no change, 1 slower. Node 24: 21 faster, 11 no change, 2 slower
+  (CD4 1.0148, CLEANUP 1.0229, both under 3 %), 3 inconclusive (WCOM, WEFF, DEEP), 1 void (CPW: the A/A pair of 1.6.2 was off).
+  Inconclusive and void are not a pass.
+- **WSIGX: a warm registry, the exported `signal()`, Node 26.** Slower: median 1.2895, mean 1.1822, fast quarter 1.2964. The
+  row calls `gc()` before every timed sample, and the loss was seen only with that call. In a separate run without it (REPORTED,
+  2026-12-28, one session, 32 rounds on Node 26 and 16 on Node 24) 1.6.3 is faster: 0.919 [0.909, 0.931] on Node 26 (15.3
+  against 16.6 ns per signal) and 0.925 [0.901, 0.951] on Node 24. With the call, 1.6.2 reads about 15 to 17 ns in part of its samples
+  and 35 to 40 ns in the others; 1.6.3 reads about 35 ns in all but one of its 2112 samples. The slow samples put 0.3 to 0.8 MB into old
+  space and the quick ones none; no collection ran inside those samples. The new body of `signal()` is part of it: a copy of 1.6.3 that calls
+  `createNode` again gets quick samples back (45 % of its samples). It is not the only factor: an earlier build with the old
+  body had 7 %. Why V8 does this is not known. Whether a full collection that V8 starts
+  itself has the same effect was not tested.
+- **The two rows the creation run left undecided** (see "Speed -- creation"): BOXCH on Node 26 reads NO CHANGE against 1.6.2. CPW on Node 24
+  is void here, so it stays undecided.
+- **Two notes on the run.** CPW on Node 24 was cut by a system sleep and timed once more, as the plan written before the run allows; the
+  ratios of the cut part, which the plan says stay unread, were printed by mistake after the run and decided nothing. The
+  Node 26 numbers were looked at before the Node 24 part had ended; nothing was changed because of it.
+
+Against 1.6.1, the rows of interest (the rest is in the report):
+
+| Row | Node 26.8.2 | Node 24.15.0 |
+|---|---|---|
+| WSIGX | 1.2707 [1.2607, 1.2915] SLOWER | 0.9750 [0.9605, 0.9829] FASTER |
+| NEFF | 1.1325 [0.9708, 1.1438] SLOWER | 0.9193 [0.9126, 0.9248] FASTER |
+| WEFFX | 1.0545 [1.0440, 1.0650] SLOWER | 1.0090 [1.0009, 1.0230] SLOWER (under 3 %) |
+| SETCH | 1.0223 [1.0187, 1.0242] SLOWER (under 3 %) | 1.0293 [1.0277, 1.0310] SLOWER |
+| BOXCH | 1.0286 [1.0209, 1.0357] SLOWER | 1.5628 [1.5472, 1.5761] SLOWER |
+| BOXOB | 1.0029 [0.9888, 1.0139] NO CHANGE | 1.1208 [1.1077, 1.1289] SLOWER |
+| CD4 | 1.0254 [1.0144, 1.0382] SLOWER | 1.0681 [1.0585, 1.0850] SLOWER |
+| CLEANUP | 1.0087 [1.0028, 1.0241] NO CHANGE | 1.0249 [1.0114, 1.0508] SLOWER |
+| DEEP | 0.8357 [0.8133, 0.8466] FASTER | 0.7726 [0.7550, 0.7972] FASTER |
+| NESTED | 0.9530 [0.9460, 0.9614] FASTER | 0.9467 [0.9357, 0.9645] FASTER |
+
+- **Box writes on Node 24.** A box write + `peek()` takes about 1.56 times as long as on 1.6.1, and a box write that runs an effect 1.12
+  times. Both came with 1.6.2; 1.6.3 does not change them (1.0024 and 0.9981 against 1.6.2). The cause is not known.
+- **Writes.** SETCH, SETEQ, BOXEQ and UPD are 2 to 3 % slower than on 1.6.1 on both Nodes, as in 1.6.2.
+- **Also slower than 1.6.1, not in the table.** Node 26: WEFF 1.0494 [1.0412, 1.0563], SIGOB 1.0215 [1.0094, 1.0355], PROP
+  1.0226 [1.0122, 1.0369]. Node 24: WEFF 1.0121 [1.0041, 1.0193] (under 3 %); SIGOB and WCOM are INCONCLUSIVE there.
+- **Not measured.** Real applications, other CPUs, Linux, Node 22, browsers.
 
 ### Speed -- leaf dispose (2e533b81, 2026-12-21; not the creation run)
 
@@ -164,6 +261,15 @@ shown; the other three ratios are in the report.
   effect; SETEQ / BOXEQ a signal / box write of the same value; CREATE and CD1 effects with one dependency created and
   disposed; KL1 the disposal alone of such effects; CLEANUP an owner's re-run that disposes and re-creates children with
   cleanups.
+
+### Changed -- release: version, notes and the nightly branch
+
+- **The shipped engine.** `Signal.js` is 87834874 (sha256/8; full
+  87834874fe6be2cf166c5abf424a103fa24f8099300cbd6d669cf297786060c5), the file landed with the creation change; its version line
+  already said v1.6.3. The release commit does not touch it, so no engine pin moves.
+- **Nightly branch (the rule of the 2026-12-19 ruling).** The three schedule-keyed checkouts of `soak-nightly.yml` now use
+  `ref: ${{ github.event_name == 'schedule' && '1.6.4-dev' || '' }}`; `test/47` `NIGHTLY_BRANCH` '1.6.4-dev', `NIGHTLY_CEIL`
+  [1, 6, 4] and one more version row. Push triggers: soak-nightly.yml [1.6.3-dev, 1.6.4-dev]; ci.yml [main, 1.6.3-dev, 1.6.4-dev].
 
 ### Tests and pins
 
